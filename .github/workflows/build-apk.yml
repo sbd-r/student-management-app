@@ -40,6 +40,17 @@ jobs:
       - name: Sync web files
         run: npx cap sync android
 
+      - name: Camera permission (for student photos)
+        run: |
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          add = '    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n'
+          if "android.permission.CAMERA" not in s:
+              s = s.replace("<application", add + "    <application", 1)
+          open(p, "w").write(s)
+          PY
+
       - name: Version number
         env:
           RUN: ${{ github.run_number }}
