@@ -31,14 +31,19 @@ jobs:
 
       - name: Prepare web files for the app
         run: |
-          mkdir -p www
+          mkdir -p www/assets
           cp index.html app.js style.css www/
+          cp assets/logo.png www/assets/
 
       - name: Create Android project
         run: npx cap add android
 
       - name: Sync web files
         run: npx cap sync android
+
+      - name: App icon (Shikkhasetu logo)
+        run: |
+          cp -r android-res/. android/app/src/main/res/
 
       - name: Camera permission (for student photos)
         run: |

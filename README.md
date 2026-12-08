@@ -1,4 +1,6 @@
-# শিক্ষার্থী ব্যবস্থাপনা (Student Management)
+<p align="center"><img src="assets/logo.png" width="120" alt="শিক্ষাসেতু"></p>
+
+# শিক্ষাসেতু — শিক্ষার্থী ব্যবস্থাপনা (Student Management)
 
 অফলাইন-প্রথম অ্যাপ। সব ডেটা ফোনেই জমা থাকে। প্রথম সংস্করণে আছে:
 

@@ -402,7 +402,7 @@
         <label>কোড</label><input id="vk" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
         <button class="btn full" data-act="viewer-in">প্রবেশ করুন</button></div>`;
     }
-    return { t: "", h: `<section class="hero">${db.logo ? `<span class="hero-ic img"><img alt="" src="${db.logo}"></span>` : `<span class="hero-ic">${ic("book", 34)}</span>`}<h1>${esc(db.inst)}</h1><p>শিক্ষার্থী ব্যবস্থাপনা</p></section>
+    return { t: "", h: `<section class="hero">${db.logo ? `<span class="hero-ic img"><img alt="" src="${db.logo}"></span>` : `<span class="hero-ic img"><img alt="শিক্ষাসেতু" src="assets/logo.png"></span>`}<h1>${esc(db.inst)}</h1><p>শিক্ষাসেতু · শিক্ষার্থী ব্যবস্থাপনা</p></section>
       <div class="roles">
         <button class="role ${mode === "admin" ? "on" : ""}" data-act="role" data-v="admin"><span>${ic("shield", 26)}</span><b>শিক্ষক / অ্যাডমিন</b><small>পিন দিয়ে</small></button>
         <button class="role ${mode === "student" ? "on" : ""}" data-act="role" data-v="student"><span>${ic("user", 26)}</span><b>শিক্ষার্থী</b><small>রোল ও কোড</small></button>
@@ -865,7 +865,7 @@
     if (sess) {
       const admin = sess.role === "admin", pc = admin ? pendingCount() : 0;
       const role = sess.role === "parent" ? "অভিভাবক" : "শিক্ষার্থী";
-      hdr.innerHTML = `<div class="hdr-in">${scr.back ? `<button class="hb" data-act="back" aria-label="পেছনে">${ic("back", 22)}</button>` : `<span class="logo">${db.logo ? `<img alt="" src="${db.logo}">` : ic("book", 22)}</span>`}
+      hdr.innerHTML = `<div class="hdr-in">${scr.back ? `<button class="hb" data-act="back" aria-label="পেছনে">${ic("back", 22)}</button>` : `<span class="logo">${db.logo ? `<img alt="" src="${db.logo}">` : `<img alt="শিক্ষাসেতু" src="assets/logo.png">`}</span>`}
         <div class="ht"><b>${esc(db.inst)}</b><small>${esc(scr.t || "")}${scr.sub ? " · " + esc(scr.sub) : ""}</small></div>
         ${admin ? `<button class="hb bell" data-act="inbox" aria-label="বার্তা কেন্দ্র">${ic("bell", 22)}${pc ? `<i class="badge">${pc > 99 ? "৯৯+" : bn(pc)}</i>` : ""}</button>` : `<span class="rolepill">${role}</span>`}</div>`;
       hdr.hidden = false;
