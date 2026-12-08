@@ -97,9 +97,22 @@ jobs:
           make_latest: true
           files: student-release.apk
 
+      - name: Prepare debug APK (no signing key set yet)
+        if: env.KS_B64 == ''
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk student-release.apk
+
       - name: Upload debug APK (no signing key set yet)
         if: env.KS_B64 == ''
         uses: actions/upload-artifact@v4
         with:
           name: student-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: student-release.apk
+
+      - name: Publish download link (debug, GitHub Release)
+        if: env.KS_B64 == ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Student Manager ${{ github.run_number }}
+          make_latest: true
+          files: student-release.apk
