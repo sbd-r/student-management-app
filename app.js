@@ -79,7 +79,44 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast("সংরক্ষণ করা যায়নি, জায়গা কম থাকতে পারে"); } }
   const getSess = () => { try { return JSON.parse(sessionStorage.getItem(SESS) || "null"); } catch (e) { return null; } };
   const setSess = s => { try { s ? sessionStorage.setItem(SESS, JSON.stringify(s)) : sessionStorage.removeItem(SESS); } catch (e) {} };
-  function applyTheme() { const r = document.documentElement; if (db.theme === "auto") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", db.theme); }
+  function applyTheme() {
+    const r = document.documentElement;
+    if (db.theme === "auto") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", db.theme);
+    if (db.accent) { r.style.setProperty("--brand", db.accent); r.style.setProperty("--brand2", mixHex(db.accent, "#ffffff", .18)); }
+    else { r.style.removeProperty("--brand"); r.style.removeProperty("--brand2"); }
+  }
+  function mixHex(a, b, t) {
+    const p = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
+    const A = p(a), B = p(b);
+    return "#" + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, "0")).join("");
+  }
+  /* the school monogram: logo if uploaded, otherwise initials on the accent colour */
+  function initials(name) { const w = String(name || "").trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w.slice(0, 2).map(x => [...x][0]).join("") : [...(w[0] || "স")].slice(0, 2).join("")); }
+  function monoHtml(px, cls) {
+    const size = px || 40;
+    if (db.logo) return `<span class="mono img ${cls || ""}" style="width:${size}px;height:${size}px"><img alt="" src="${db.logo}"></span>`;
+    return `<span class="mono ${cls || ""}" style="width:${size}px;height:${size}px;font-size:${Math.round(size * .42)}px">${esc(initials(db.inst))}</span>`;
+  }
+  /* pick the most common saturated colour in the logo as the school's accent */
+  function accentFromLogo(src, done) {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement("canvas"); c.width = c.height = 48; const x = c.getContext("2d");
+      x.drawImage(im, 0, 0, 48, 48); let d; try { d = x.getImageData(0, 0, 48, 48).data; } catch (e) { return done(null); }
+      const bins = {};
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 200) continue;
+        const r = d[i], g = d[i + 1], b = d[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 510, sat = mx === mn ? 0 : (mx - mn) / (255 - Math.abs(mx + mn - 255));
+        if (sat < .25 || l < .15 || l > .75) continue;
+        const k = [r, g, b].map(v => Math.round(v / 32) * 32).join(",");
+        bins[k] = (bins[k] || 0) + 1;
+      }
+      const best = Object.keys(bins).sort((a, b) => bins[b] - bins[a])[0];
+      done(best ? "#" + best.split(",").map(v => Math.min(255, +v).toString(16).padStart(2, "0")).join("") : null);
+    };
+    im.onerror = () => done(null);
+    im.src = src;
+  }
 
   /* ---------- state ---------- */
   let sess = getSess();
@@ -394,19 +431,25 @@
         <label>পিন (কমপক্ষে ৪ সংখ্যা)</label><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
         ${first ? '<label>পিন আবার লিখুন</label><input id="pin2" type="password" inputmode="numeric" maxlength="8" autocomplete="off">' : ""}
         <button class="btn full" data-act="admin-in">প্রবেশ করুন</button></div>`;
+    } else if (mode === "teacher") {
+      form = db.teachers.length ? `<div class="card"><h3>শিক্ষক হিসেবে প্রবেশ</h3>
+        <label>আপনার নাম</label><select id="tp">${db.teachers.map(t => `<option value="${t.id}">${esc(t.name)}${t.subject ? " · " + esc(t.subject) : ""}</option>`).join("")}</select>
+        <label>কোড</label><input id="tk" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+        <button class="btn full" data-act="teacher-in">প্রবেশ করুন</button></div>` : `<div class="card">${empty("contacts", "এখনো কোনো শিক্ষক যোগ হয়নি", "এডমিন প্যানেল থেকে শিক্ষক যোগ করা হলে এখানে নাম আসবে।")}</div>`;
     } else if (mode === "student" || mode === "parent") {
       form = `<div class="card"><h3>${mode === "student" ? "শিক্ষার্থী হিসেবে প্রবেশ" : "অভিভাবক হিসেবে প্রবেশ"}</h3>
         <p class="hint">শিক্ষক আপনাকে রোল ও ৪ সংখ্যার কোড দেবেন।</p>
-        <label>ক্লাস</label><select id="vc">${classOpts("")}</select>
+        <label>ক্লাস (ঐচ্ছিক)</label><select id="vc">${classOpts("", true)}</select>
         <label>রোল</label><input id="vr" inputmode="numeric" autocomplete="off">
         <label>কোড</label><input id="vk" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
         <button class="btn full" data-act="viewer-in">প্রবেশ করুন</button></div>`;
     }
-    return { t: "", h: `<section class="hero">${db.logo ? `<span class="hero-ic img"><img alt="" src="${db.logo}"></span>` : `<span class="hero-ic img"><img alt="শিক্ষাসেতু" src="assets/logo.png"></span>`}<h1>${esc(db.inst)}</h1><p>শিক্ষাসেতু · শিক্ষার্থী ব্যবস্থাপনা</p></section>
-      <div class="roles">
+    return { t: "", h: `<section class="hero">${db.logo ? monoHtml(68, "hero-ic") : `<span class="hero-ic img"><img alt="শিক্ষাসেতু" src="assets/logo.png"></span>`}<h1>${esc(db.inst)}</h1><p>শিক্ষাসেতু · শিক্ষার্থী ব্যবস্থাপনা</p></section>
+      <div class="roles four">
         <button class="role ${mode === "admin" ? "on" : ""}" data-act="role" data-v="admin"><span>${ic("shield", 26)}</span><b>শিক্ষক / অ্যাডমিন</b><small>পিন দিয়ে</small></button>
         <button class="role ${mode === "student" ? "on" : ""}" data-act="role" data-v="student"><span>${ic("user", 26)}</span><b>শিক্ষার্থী</b><small>রোল ও কোড</small></button>
         <button class="role ${mode === "parent" ? "on" : ""}" data-act="role" data-v="parent"><span>${ic("family", 26)}</span><b>অভিভাবক</b><small>রোল ও কোড</small></button>
+        <button class="role ${mode === "teacher" ? "on" : ""}" data-act="role" data-v="teacher"><span>${ic("contacts", 26)}</span><b>শিক্ষক</b><small>নাম ও কোড</small></button>
       </div>${form}` };
   }
 
@@ -470,7 +513,7 @@
         ${f.payments.length ? '<h3 style="margin-top:14px">জমার তালিকা</h3>' + f.payments.slice().reverse().map((p, i) => { const idx = f.payments.length - 1 - i; return `<button class="row slim" data-act="receipt" data-id="${s.id}" data-i="${idx}"><span class="rt"><b>${taka(p.amount)}</b><small>${fdate(p.date)}${p.months && p.months.length ? " · " + p.months.map(mShort).join(", ") : p.type ? " · " + esc(p.type) : ""}</small></span>${ic("chevron", 18)}</button>`; }).join("") : '<p class="hint">এখনো কোনো জমা নেই।</p>'}</section>
       <section class="card"><h3>তথ্য</h3><dl class="info">${info.map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join("")}</dl>
         <div class="btns"><button class="btn ghost" data-act="share-login" data-id="${s.id}">${ic("share", 18)} লগইন তথ্য পাঠান</button></div></section>
-      ${exs.length ? `<section class="card"><h3>ফলাফল</h3>${exs.map(x => `<div class="kv"><span>${esc(x.e.name)}</span><span>${x.r.pass == null ? pill("অসম্পূর্ণ", "l") : pill(x.r.pass ? "GPA " + fgpa(x.r.gpa) : "ফেল", x.r.pass ? "p" : "a")}</span></div>`).join("")}</section>` : ""}
+      ${exs.length ? `<section class="card"><h3>ফলাফল</h3>${exs.map(x => `<div class="kv"><span>${esc(x.e.name)}</span><span class="fa2">${x.r.pass == null ? pill("অসম্পূর্ণ", "l") : pill(x.r.pass ? "GPA " + fgpa(x.r.gpa) : "ফেল", x.r.pass ? "p" : "a")}<button class="ib" aria-label="পিডিএফ" data-act="pdf-result" data-ex="${x.e.id}" data-id="${s.id}">${ic("save", 16)}</button></span></div>`).join("")}</section>` : ""}
       <button class="btn danger full" data-act="del-s" data-id="${s.id}">${ic("trash", 18)} শিক্ষার্থী মুছুন</button>` };
   }
 
@@ -552,7 +595,7 @@
     const s = S(o.id), p = s && (db.fees[s.id] || { payments: [] }).payments[o.i]; if (!p) return { t: "রসিদ", back: true, h: empty("wallet", "রসিদ পাওয়া যায়নি") };
     return { t: "রসিদ", back: true, h: `<section class="card receipt"><span class="ok-ic">${ic("check", 30)}</span><h2>${taka(p.amount)}</h2><p class="muted">জমা হয়েছে</p>
       <dl class="info"><dt>নাম</dt><dd>${esc(s.name)}</dd><dt>ক্লাস</dt><dd>${esc(s.cls)} · রোল ${bn(s.roll)}</dd><dt>তারিখ</dt><dd>${fdate(p.date)}</dd><dt>ধরন</dt><dd>${esc(p.type || "ফি")}</dd>${p.months && p.months.length ? `<dt>মাস</dt><dd>${p.months.map(mLabel).join(", ")}</dd>` : ""}${p.note ? `<dt>নোট</dt><dd>${esc(p.note)}</dd>` : ""}<dt>বকেয়া</dt><dd>${taka(fee(s).due)}</dd></dl>
-      <div class="btns c"><button class="btn" data-act="share-receipt" data-id="${s.id}" data-i="${o.i}">${ic("share", 18)} রসিদ পাঠান</button>${s.phone ? `<a class="btn ghost" href="${waLink(s.phone, receiptText(s, p))}" target="_blank" rel="noopener">${ic("chat", 18)} হোয়াটসঅ্যাপে</a>` : ""}</div></section>` };
+      <div class="btns c"><button class="btn" data-act="pdf-receipt" data-id="${s.id}" data-i="${o.i}">${ic("save", 18)} PDF পাঠান</button><button class="btn ghost" data-act="jpg-receipt" data-id="${s.id}" data-i="${o.i}">JPG পাঠান</button><button class="btn ghost" data-act="share-receipt" data-id="${s.id}" data-i="${o.i}">${ic("share", 18)} লেখা</button>${s.phone ? `<a class="btn ghost" href="${waLink(s.phone, receiptText(s, p))}" target="_blank" rel="noopener">${ic("chat", 18)} হোয়াটসঅ্যাপে</a>` : ""}</div></section>` };
   }
 
   function scrMore() {
@@ -561,7 +604,7 @@
       ${item("m-special", "mega", "বিশেষ বিজ্ঞপ্তি", "জরুরি ঘোষণা, ছুটি, অনুষ্ঠান")}${item("m-notice", "bell", "সাধারণ নোটিশ", "সবার জন্য ঘোষণা")}${item("m-exam", "award", "পরীক্ষা ও ফলাফল", "নম্বর, GPA ও মেধাক্রম")}
       ${item("m-routine", "clock", "ক্লাস রুটিন", "প্রতিটি ক্লাসের সাপ্তাহিক রুটিন")}${item("m-board", "task", "আজকের ক্লাস ও পড়া", "প্রতিদিনের পড়া ও বাড়ির কাজ")}
       ${item("m-contacts", "contacts", "শিক্ষক ও দায়িত্বপ্রাপ্ত", "নাম ও মোবাইল নম্বর")}${item("m-cards", "id", "আইডি কার্ড (QR)", "ক্লাস অনুযায়ী কার্ড")}
-      ${item("m-set", "settings", "সেটিংস", "প্রতিষ্ঠানের নাম, ক্লাস, থিম, পিন")}${item("m-back", "save", "ব্যাকআপ ও পুনরুদ্ধার", "ডেটা সুরক্ষিত রাখুন")}</section>
+      ${item("m-ledger", "wallet", "হিসাব ও প্রতিবেদন", "মাসিক হিসাব, জমার ধরন, পিডিএফ")}${item("m-set", "settings", "সেটিংস", "প্রতিষ্ঠানের নাম, রং, ক্লাস, পিন")}${item("m-back", "save", "ব্যাকআপ ও পুনরুদ্ধার", "ডেটা সুরক্ষিত রাখুন")}</section>
       <button class="btn ghost full" data-act="logout">${ic("logout", 18)} লগআউট</button>` };
   }
 
@@ -583,7 +626,7 @@
       ${rows.length ? `<section class="card nopad"><div class="tw"><table class="grid"><tr><th class="sticky">শিক্ষার্থী</th>${ex.subjects.map(x => `<th>${esc(x)}</th>`).join("")}<th>মোট</th><th>GPA</th><th>স্থান</th></tr>
       ${rows.map(x => `<tr><td class="sticky"><span class="nm">${avatar(x.s, 28)}<span>${esc(x.s.name)}<small>রোল ${bn(x.s.roll)}</small></span></span></td>${ex.subjects.map(sub => { const v = x.r.mk[sub]; return `<td><input class="mk ${v != null && v < ex.pass ? "f" : ""}" inputmode="numeric" data-chg="mark" data-ex="${ex.id}" data-s="${x.s.id}" data-sub="${esc(sub)}" value="${v != null ? v : ""}"></td>`; }).join("")}
       <td class="c">${x.r.total != null ? bn(x.r.total) : "–"}</td><td class="c">${x.r.gpa != null ? `<span class="pill ${x.r.pass ? "p" : "a"}">${x.r.pass ? fgpa(x.r.gpa) : "F"}</span>` : "–"}</td><td class="c">${x.r.rank ? bn(x.r.rank) : "–"}</td></tr>`).join("")}</table></div></section>
-      <p class="hint">নম্বর লিখে অন্য ঘরে গেলেই সংরক্ষিত হয়। সব বিষয়ের নম্বর দেওয়া হলে ফলাফল আপনার বার্তা কেন্দ্রে অভিভাবকের জন্য তৈরি হবে।</p>` : `<section class="card">${empty("users", "এই ক্লাসে কোনো শিক্ষার্থী নেই")}</section>`}
+      <p class="hint">নম্বর লিখে অন্য ঘরে গেলেই সংরক্ষিত হয়।</p>${remarkBlock(ex, rows)}` : `<section class="card">${empty("users", "এই ক্লাসে কোনো শিক্ষার্থী নেই")}</section>`}
       <button class="btn danger full" data-act="ex-del" data-id="${ex.id}">${ic("trash", 18)} পরীক্ষা মুছুন</button>` };
   }
 
@@ -604,8 +647,9 @@
 
   function scrSettings() {
     return { t: "সেটিংস", back: true, h: `<section class="card"><h3>প্রতিষ্ঠান</h3>
-      <div class="ph" style="margin-bottom:6px">${db.logo ? `<span class="hero-ic img sm"><img alt="" src="${db.logo}"></span>` : `<span class="hero-ic sm dark">${ic("book", 28)}</span>`}<div class="btns c"><label class="btn ghost sm" for="lgf">${ic("camera", 18)} লোগো দিন</label>${db.logo ? '<button class="btn ghost sm" data-act="lg-rm">সরান</button>' : ""}</div><input id="lgf" type="file" accept="image/*" hidden></div>
+      <div class="ph" style="margin-bottom:6px">${monoHtml(64, "hero-ic sm")}<div class="btns c"><label class="btn ghost sm" for="lgf">${ic("camera", 18)} লোগো দিন</label>${db.logo ? '<button class="btn ghost sm" data-act="lg-rm">সরান</button>' : ""}</div><input id="lgf" type="file" accept="image/*" hidden></div>
       <label>প্রতিষ্ঠানের নাম (সবসময় উপরে দেখাবে)</label><input id="iName" value="${esc(db.inst)}">
+      <label>মূল রং (লোগো দিলে স্বয়ংক্রিয় বাছা হয়)</label><div class="row2"><input type="color" id="accIn" value="${db.accent || "#0d5c5e"}" style="padding:4px;height:50px"><button class="btn ghost" data-act="accent-reset">ডিফল্ট রং</button></div>
       <label>ডিফল্ট মাসিক বেতন (টাকা)</label><input id="iFee" inputmode="numeric" value="${db.monthlyDefault}">
       <label>ডিফল্ট বকেয়ার তারিখ (১–২৮)</label><input id="iDue" inputmode="numeric" value="${db.dueDayDefault}">
       <p class="hint">প্রতিটি শিক্ষার্থীর জন্য আলাদা তারিখ তার প্রোফাইল থেকে দেওয়া যায়।</p>
@@ -654,7 +698,7 @@
     const admin = sess.role === "admin", cf = tmp.cf;
     const form = admin && cf ? (() => { const cur = cf.id ? db[cf.k].find(x => x.id === cf.id) || {} : {}; const t = cf.k === "teachers";
       return `<section class="card"><h3>${cf.id ? "সম্পাদনা" : t ? "নতুন শিক্ষক" : "নতুন দায়িত্বপ্রাপ্ত"}</h3><label>নাম</label><input id="cName" value="${esc(cur.name)}"><label>মোবাইল নম্বর</label><input id="cPhone" inputmode="tel" value="${esc(cur.phone)}">
-      <label>${t ? "বিষয়" : "দায়িত্ব / পদবি"}</label><input id="cRole" value="${esc(t ? cur.subject : cur.role)}" placeholder="${t ? "যেমন: গণিত" : "যেমন: প্রধান শিক্ষক, অফিস সহকারী"}">
+      <label>${t ? "বিষয়" : "দায়িত্ব / পদবি"}</label><input id="cRole" value="${esc(t ? cur.subject : cur.role)}" placeholder="${t ? "যেমন: গণিত" : "যেমন: প্রধান শিক্ষক, অফিস সহকারী"}">${t && cur.code ? `<p class="hint">শিক্ষকের লগইন কোড: <b>${bn(cur.code)}</b> (এটি শিক্ষককে জানিয়ে দিন)</p>` : ""}
       <div class="btns"><button class="btn" data-act="c-save">সংরক্ষণ</button><button class="btn ghost" data-act="c-cancel">বাতিল</button>${cf.id ? '<button class="btn danger" data-act="c-del">মুছুন</button>' : ""}</div></section>`; })() : "";
     const block = (k, title, ico) => `<section class="card nopad"><div class="card-h pad"><h3>${ic(ico, 18)} ${title}</h3>${admin ? `<button class="btn sm" data-act="c-add" data-k="${k}">${ic("plus", 16)} যোগ</button>` : ""}</div>${db[k].length ? db[k].map(c => contactRow(c, k, admin)).join("") : `<p class="hint pad">এখনো কেউ যোগ করা হয়নি।</p>`}</section>`;
     return { t: "শিক্ষক ও দায়িত্বপ্রাপ্ত", back: true, h: form + block("staff", "দায়িত্বপ্রাপ্ত ব্যক্তি", "shield") + block("teachers", "শিক্ষক", "users") };
@@ -671,6 +715,7 @@
     const rows = list.map(p => `<div class="prow"><span class="pt">${p.from ? tfmt(p.from) : ""}${p.to ? "<br>" + tfmt(p.to) : ""}</span><span class="rt"><b>${esc(p.subject)}</b><small>${esc(p.teacher || "")}</small></span>${admin ? `<button class="ib" aria-label="মুছুন" data-act="rt-del" data-id="${p.id}">${ic("trash", 18)}</button>` : ""}</div>`).join("");
     return { t: "ক্লাস রুটিন", sub: cls, back: true, h: `
       ${admin ? classChips(cls, "rt-cls") : ""}
+      <button class="btn ghost full" style="margin:0 0 12px" data-act="pdf-routine" data-id="${cls}">${ic("save", 18)} রুটিন PDF পাঠান</button>
       <div class="chips scroll days">${DAYS_S.map((d, i) => `<button class="chip ${i === day ? "on" : ""}" data-act="rt-day" data-v="${i}">${d}</button>`).join("")}</div>
       <section class="card nopad"><div class="card-h pad"><h3>${DAYS[day]}</h3></div>${rows || `<div class="empty">${ic("clock", 30)}<b>এই দিনের রুটিন নেই</b></div>`}</section>
       ${admin ? `<section class="card"><h3>পিরিয়ড যোগ করুন</h3><div class="row2"><div><label>শুরু</label><input id="rFrom" type="time"></div><div><label>শেষ</label><input id="rTo" type="time"></div></div>
@@ -828,7 +873,8 @@
       if (r.total == null) return `<section class="card"><b>${esc(e.name)}</b><p class="muted">ফলাফল এখনো প্রকাশ হয়নি।</p></section>`;
       return `<section class="card"><div class="card-h"><b>${esc(e.name)}</b>${r.pass == null ? pill("অসম্পূর্ণ", "l") : pill(r.pass ? "পাস" : "ফেল", r.pass ? "p" : "a")}</div>
         ${e.subjects.map(sub => { const v = r.mk[sub]; return `<div class="kv"><span>${esc(sub)}</span><span>${v == null ? "–" : bn(v) + " · " + (v < e.pass ? "F" : gl(v))}</span></div>`; }).join("")}
-        <div class="kv tot"><span>মোট</span><b>${bn(r.total)}</b></div>${r.gpa != null ? `<div class="kv"><span>GPA</span><b>${r.pass ? fgpa(r.gpa) : "০.০০"}</b></div>` : ""}${r.rank ? `<div class="kv"><span>ক্লাসে স্থান</span><b>${bn(r.rank)}</b></div>` : ""}</section>`;
+        <div class="kv tot"><span>মোট</span><b>${bn(r.total)}</b></div>${r.gpa != null ? `<div class="kv"><span>GPA</span><b>${r.pass ? fgpa(r.gpa) : "০.০০"}</b></div>` : ""}${r.rank ? `<div class="kv"><span>ক্লাসে স্থান</span><b>${bn(r.rank)}</b></div>` : ""}
+        ${r.mk.remark ? `<p class="remark"><b>শিক্ষকের মন্তব্য:</b> ${esc(r.mk.remark)}</p>` : ""}<div class="btns"><button class="btn ghost sm" data-act="pdf-result" data-ex="${e.id}" data-id="${s.id}">${ic("save", 16)} PDF পাঠান</button></div></section>`;
     }).join("");
     return { t: "ফলাফল", sub: s.name, h: cards || `<section class="card">${empty("award", "এই ক্লাসের কোনো পরীক্ষা নেই")}</section>` };
   }
@@ -843,10 +889,58 @@
     return { t: "নোটিশ ও বিজ্ঞপ্তি", back: true, h: all.length ? all.map(n => `<section class="card ${n.sp ? "warn" : ""}"><b>${n.sp ? ic("mega", 16) + " " : ""}${esc(n.title)}</b><small class="muted"> · ${fdate(n.date)}</small><p class="body">${esc(n.body)}</p></section>`).join("") : `<section class="card">${empty("bell", "কোনো নোটিশ নেই")}</section>` };
   }
 
+  /* ---------- results remarks, ledger, teacher ---------- */
+  function remarkBlock(ex, rows) {
+    return `<section class="card"><h3>শিক্ষকের মন্তব্য (প্রতি শিক্ষার্থী)</h3><p class="hint" style="margin:0 0 6px">লিখে বাইরে ক্লিক করলে সংরক্ষিত হয়। ফলাফলের পিডিএফে ও অভিভাবকের অ্যাপে দেখাবে।</p>
+      ${rows.map(x => `<div class="rmk"><span class="nm">${avatar(x.s, 28)}<span>${esc(x.s.name)}<small>রোল ${bn(x.s.roll)}</small></span></span><textarea data-chg="remark" data-ex="${ex.id}" data-s="${x.s.id}" placeholder="যেমন: নিয়মিত পড়ে, বানান আরও যত্ন নিতে হবে">${esc(x.r.mk.remark || "")}</textarea></div>`).join("")}</section>`;
+  }
+  function scrLedger() {
+    const month = tmp.lmon || nowYm(), cls = tmp.lcls || "";
+    const list = sorted(db.students.filter(s => !cls || s.cls === cls)).map(s => ({ s, f: fee(s) }));
+    let paid = 0, due = 0, types = {};
+    list.forEach(x => { due += x.f.due; x.f.payments.forEach(p => { if ((p.date || "").slice(0, 7) === month) { paid += +p.amount || 0; const t = p.type || "ফি"; types[t] = (types[t] || 0) + (+p.amount || 0); } }); });
+    const rows = list.map(x => { const got = x.f.payments.reduce((b, p) => b + ((p.date || "").slice(0, 7) === month ? +p.amount || 0 : 0), 0);
+      return `<div class="kv"><span class="rt"><b>${esc(x.s.name)}</b><small>${esc(x.s.cls)} · রোল ${bn(x.s.roll)}</small></span><span class="num">${taka(got)}<br>${x.f.due ? `<span class="bad-t">বকেয়া ${taka(x.f.due)}</span>` : `<span class="ok-t">ঠিক আছে</span>`}</span></div>`; }).join("");
+    return { t: "হিসাব", sub: mLabel(month), back: true, h: `
+      <section class="card"><div class="row2"><div><label>মাস</label><input type="month" id="lM" value="${month}"></div><div><label>ক্লাস</label><select id="lC">${classOpts(cls, true)}</select></div></div></section>
+      <div class="tiles">${tile(taka(paid), "এই মাসে জমা", "ok")}${tile(taka(due), "মোট বকেয়া", due ? "bad" : "ok")}</div>
+      <section class="card"><h3>জমার ধরন অনুযায়ী</h3>${Object.keys(types).length ? Object.keys(types).map(t => `<div class="kv"><span>${esc(t)}</span><b>${taka(types[t])}</b></div>`).join("") : '<p class="hint">এই মাসে কোনো জমা নেই।</p>'}</section>
+      <section class="card nopad"><div class="card-h pad"><h3>শিক্ষার্থী অনুযায়ী</h3></div>${rows || empty("wallet", "কোনো শিক্ষার্থী নেই")}</section>
+      <button class="btn full" data-act="pdf-ledger">${ic("save", 18)} হিসাব পিডিএফ ডাউনলোড</button>` };
+  }
+
+  /* teacher: their own screens */
+  const T_TABS = [["att", "হাজিরা", "check", () => scrTAtt()], ["res", "ফলাফল", "award", () => scrTRes()], ["more", "আরও", "grid", () => scrTMore()]];
+  function scrTAtt() {
+    const date = tmp.tdate || (tmp.tdate = today()), cls = tmp.tcls || (tmp.tcls = firstCls());
+    const key = date + "|" + cls, marks = db.attendance[key] || {}, list = sorted(db.students.filter(s => s.cls === cls));
+    const pres = list.filter(s => marks[s.id] === "P" || marks[s.id] === "L").length;
+    const rows = list.map(s => { const st = marks[s.id] || "A"; return `<label class="tick ${st === "A" ? "" : "on"}"><input type="checkbox" data-chg="tick" data-id="${s.id}" ${st === "A" ? "" : "checked"}>${avatar(s, 40)}<span class="rt"><b>${esc(s.name)}</b><small>রোল ${bn(s.roll)}${st === "L" ? " · দেরি" : ""}</small></span><button class="late ${st === "L" ? "on" : ""}" data-act="t-late" data-id="${s.id}">দেরি</button></label>`; }).join("");
+    return { t: "হাজিরা", sub: fdate(date), h: `
+      <section class="card"><div class="row2"><div><label>তারিখ</label><input type="date" id="tD" value="${date}"></div><div><label>ক্লাস</label><select id="tC">${classOpts(cls)}</select></div></div>
+      <p class="hint">টিক দিলে উপস্থিত, টিক না দিলে অনুপস্থিত। দেরি হলে "দেরি" চাপুন।</p></section>
+      ${list.length ? `<div class="tiles three">${tile(bn(pres), "উপস্থিত", "ok")}${tile(bn(list.length - pres), "অনুপস্থিত", list.length - pres ? "bad" : "")}${tile(bn(list.filter(s => marks[s.id] === "L").length), "দেরি")}</div><section class="card nopad">${rows}</section>` : `<section class="card">${empty("users", "এই ক্লাসে কোনো শিক্ষার্থী নেই")}</section>`}` };
+  }
+  function scrTRes() {
+    const ex = tmp.tex ? db.exams.find(e => e.id === tmp.tex) : null;
+    const pick = db.exams.slice().reverse().map(e => `<button class="chip ${ex && ex.id === e.id ? "on" : ""}" data-act="t-ex" data-id="${e.id}">${esc(e.name)} · ${esc(e.cls)}</button>`).join("");
+    if (!ex) return { t: "ফলাফল ও মন্তব্য", h: `<section class="card"><h3>পরীক্ষা বাছুন</h3>${pick ? `<div class="chips scroll">${pick}</div>` : empty("award", "এখনো কোনো পরীক্ষা নেই", "এডমিন পরীক্ষা তৈরি করলে এখানে আসবে।")}</section>` };
+    const rows = examRows(ex);
+    return { t: ex.name, sub: ex.cls, back: true, h: `
+      ${rows.length ? `<section class="card nopad"><div class="tw"><table class="grid"><tr><th class="sticky">শিক্ষার্থী</th>${ex.subjects.map(x => `<th>${esc(x)}</th>`).join("")}<th>মোট</th></tr>
+      ${rows.map(x => `<tr><td class="sticky"><span class="nm">${avatar(x.s, 28)}<span>${esc(x.s.name)}<small>রোল ${bn(x.s.roll)}</small></span></span></td>${ex.subjects.map(sub => { const v = x.r.mk[sub]; return `<td><input class="mk ${v != null && v < ex.pass ? "f" : ""}" inputmode="numeric" data-chg="mark" data-ex="${ex.id}" data-s="${x.s.id}" data-sub="${esc(sub)}" value="${v != null ? v : ""}"></td>`; }).join("")}<td class="c">${x.r.total != null ? bn(x.r.total) : "–"}</td></tr>`).join("")}</table></div></section>
+      ${remarkBlock(ex, rows)}` : `<section class="card">${empty("users", "এই ক্লাসে কোনো শিক্ষার্থী নেই")}</section>`}` };
+  }
+  function scrTMore() {
+    const t = db.teachers.find(x => x.id === sess.id) || { name: "শিক্ষক" };
+    return { t: t.name, sub: "শিক্ষক", h: `<section class="card prof">${avatar({ name: t.name }, 80)}<h2>${esc(t.name)}</h2><p class="muted">${esc(t.subject || "")}</p></section>
+      <button class="btn ghost full" data-act="logout">${ic("logout", 18)} লগআউট</button>` };
+  }
+
   /* ---------- router ---------- */
   const ADMIN_TABS = [["home", "হোম", "home", scrHome], ["students", "শিক্ষার্থী", "users", scrStudents], ["att", "হাজিরা", "check", scrAtt], ["fee", "বেতন", "wallet", scrFee], ["more", "আরও", "grid", scrMore]];
   const V_TABS = [["home", "হোম", "home", scrVHome], ["att", "হাজিরা", "check", scrVAtt], ["fee", "বেতন", "wallet", scrVFee], ["res", "ফলাফল", "award", scrVRes], ["more", "আরও", "grid", scrVMore]];
-  const SUBS = { profile: scrProfile, form: scrForm, pay: scrPay, receipt: scrReceipt, exams: scrExams, "exam-new": scrExamNew, exam: scrExam, notices: scrNotices, special: scrSpecial, settings: scrSettings, backup: scrBackup,
+  const SUBS = { ledger: scrLedger, profile: scrProfile, form: scrForm, pay: scrPay, receipt: scrReceipt, exams: scrExams, "exam-new": scrExamNew, exam: scrExam, notices: scrNotices, special: scrSpecial, settings: scrSettings, backup: scrBackup,
     inbox: scrInbox, contacts: scrContacts, routine: scrRoutine, board: scrBoard, cards: scrCards, idcard: scrIdCard, scan: scrScan, vnotices: scrVNotices };
 
   function render(toTop) {
@@ -855,8 +949,9 @@
     let scr;
     if (!sess) { scr = scrLogin(); tabbar.hidden = true; }
     else {
-      if (sess.role !== "admin" && !S(sess.id)) { sess = null; setSess(null); return render(); }
-      const tabs = sess.role === "admin" ? ADMIN_TABS : V_TABS;
+      const isT = sess.role === "teacher";
+      if (sess.role === "teacher" ? !db.teachers.some(t => t.id === sess.id) : (sess.role !== "admin" && !S(sess.id))) { sess = null; setSess(null); return render(); }
+      const tabs = sess.role === "admin" ? ADMIN_TABS : isT ? T_TABS : V_TABS;
       if (top) scr = SUBS[top.n](top);
       else scr = (tabs.find(x => x[0] === view) || tabs[0])[3]();
       tabbar.hidden = false;
@@ -864,8 +959,8 @@
     }
     if (sess) {
       const admin = sess.role === "admin", pc = admin ? pendingCount() : 0;
-      const role = sess.role === "parent" ? "অভিভাবক" : "শিক্ষার্থী";
-      hdr.innerHTML = `<div class="hdr-in">${scr.back ? `<button class="hb" data-act="back" aria-label="পেছনে">${ic("back", 22)}</button>` : `<span class="logo">${db.logo ? `<img alt="" src="${db.logo}">` : `<img alt="শিক্ষাসেতু" src="assets/logo.png">`}</span>`}
+      const role = sess.role === "parent" ? "অভিভাবক" : sess.role === "teacher" ? "শিক্ষক" : sess.role === "admin" ? "অ্যাডমিন" : "শিক্ষার্থী";
+      hdr.innerHTML = `<div class="hdr-in">${scr.back ? `<button class="hb" data-act="back" aria-label="পেছনে">${ic("back", 22)}</button>` : `${monoHtml(40, "logo")}`}
         <div class="ht"><b>${esc(db.inst)}</b><small>${esc(scr.t || "")}${scr.sub ? " · " + esc(scr.sub) : ""}</small></div>
         ${admin ? `<button class="hb bell" data-act="inbox" aria-label="বার্তা কেন্দ্র">${ic("bell", 22)}${pc ? `<i class="badge">${pc > 99 ? "৯৯+" : bn(pc)}</i>` : ""}</button>` : `<span class="rolepill">${role}</span>`}</div>`;
       hdr.hidden = false;
@@ -883,10 +978,11 @@
       captureForm(); readPhoto(f, data => { if (!data) return toast("ছবিটি পড়া যায়নি"); tmp.form.photo = data; render(); });
     };
     const lgf = $("lgf");
-    if (lgf) lgf.onchange = () => { const f = lgf.files && lgf.files[0]; if (!f) return; readPhoto(f, data => { if (!data) return toast("ছবিটি পড়া যায়নি"); db.logo = data; save(); render(); }); };
+    if (lgf) lgf.onchange = () => { const f = lgf.files && lgf.files[0]; if (!f) return; readPhoto(f, data => { if (!data) return toast("ছবিটি পড়া যায়নি"); db.logo = data; accentFromLogo(data, col => { if (col) db.accent = col; save(); applyTheme(); toast("লোগো ও রং যুক্ত হয়েছে"); render(); }); }); };
   }
 
   /* ---------- actions ---------- */
+  const normRoll = v => { const t = String(v == null ? "" : v).trim(); return /^\d+$/.test(t) ? String(parseInt(t, 10)) : t; };
   const val = id => { const e = $(id); if (!e) return ""; const v = e.value.trim(); return NUMERIC.test(id) ? en(v) : v; };
   const NUMERIC = /^(sRoll|vr|vk|pin|pin2|npin|pAmt|sFee|sDue|iFee|iDue|xPass|mRoll)$/;
   function captureForm() {
@@ -894,12 +990,159 @@
     d.name = val("sName"); d.roll = val("sRoll"); d.cls = val("sCls"); d.guardian = val("sGuard"); d.phone = val("sPhone");
     d.address = val("sAddr"); d.blood = val("sBlood"); d.admitted = val("sAdm"); d.monthly = val("sFee"); d.dueDay = val("sDue"); d.feeStart = val("sStart");
   }
+  /* ---------- files: PDF / JPG built on the phone, shared through the system sheet ---------- */
+  const PW = 1240, PH = 1754;                       // A4 at 150 dpi
+  const FONT = "'Noto Sans Bengali','Hind Siliguri','Segoe UI',sans-serif";
+  const ACC = () => db.accent || "#0d5c5e";
+  const imgCache = {};
+  function loadImg(src) {
+    if (!src) return Promise.resolve(null);
+    if (imgCache[src]) return Promise.resolve(imgCache[src]);
+    return new Promise(ok => { const im = new Image(); im.onload = () => { imgCache[src] = im; ok(im); }; im.onerror = () => ok(null); im.src = src; });
+  }
+  function newPage() { const c = document.createElement("canvas"); c.width = PW; c.height = PH; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, PW, PH); x.textBaseline = "top"; x.fillStyle = "#10201f"; return { c, x }; }
+  function wrapText(x, text, maxW) {
+    const words = String(text || "").split(/\s+/), lines = []; let line = "";
+    words.forEach(w => { const t = line ? line + " " + w : w; if (x.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; });
+    if (line) lines.push(line); return lines;
+  }
+  async function drawHead(x, img, title, sub) {
+    const g = x.createLinearGradient(0, 0, PW, 0); g.addColorStop(0, ACC()); g.addColorStop(1, mixHex(ACC(), "#ffffff", .22));
+    x.fillStyle = g; x.fillRect(0, 0, PW, 220);
+    const cx = 130, cy = 110, r = 72;
+    x.save(); x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.closePath(); x.fillStyle = "#ffffff"; x.fill(); x.clip();
+    if (img) x.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+    else { x.fillStyle = ACC(); x.fillRect(cx - r, cy - r, r * 2, r * 2); x.fillStyle = "#fff"; x.font = "bold 58px " + FONT; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(initials(db.inst), cx, cy); x.textAlign = "left"; x.textBaseline = "top"; }
+    x.restore();
+    x.fillStyle = "#fff"; x.font = "bold 50px " + FONT; x.fillText(db.inst, 240, 52, PW - 300);
+    x.font = "34px " + FONT; x.fillText(title || "", 240, 124, PW - 300);
+    if (sub) { x.font = "28px " + FONT; x.globalAlpha = .9; x.fillText(sub, 240, 172, PW - 300); x.globalAlpha = 1; }
+    return 260;
+  }
+  function drawFoot(x, label) {
+    x.fillStyle = "#5b706d"; x.font = "24px " + FONT; x.fillText("তৈরির তারিখ: " + fdate(today()) + (label ? "  ·  " + label : ""), 80, PH - 90);
+  }
+  function tableOf(x, y, cols, rows, opts) {
+    opts = opts || {}; const W = cols.reduce((a, c) => a + c.w, 0), L = 80, rh = opts.rh || 58;
+    x.fillStyle = ACC(); x.fillRect(L, y, W, rh); x.fillStyle = "#fff"; x.font = "bold 28px " + FONT;
+    let cx = L; cols.forEach(c => { x.textAlign = c.al || "left"; const tx = c.al === "right" ? cx + c.w - 14 : c.al === "center" ? cx + c.w / 2 : cx + 14; x.fillText(c.h, tx, y + 14, c.w - 24); cx += c.w; });
+    x.textAlign = "left"; y += rh;
+    rows.forEach((row, i) => {
+      if (row.total) { x.fillStyle = "#e8f0ee"; } else x.fillStyle = i % 2 ? "#f6f9f8" : "#ffffff";
+      x.fillRect(L, y, W, rh); x.fillStyle = row.bad ? "#b53a30" : "#10201f"; x.font = (row.total || row.bold ? "bold " : "") + "28px " + FONT;
+      cx = L; row.c.forEach((v, j) => { const c = cols[j]; x.textAlign = c.al || "left"; const tx = c.al === "right" ? cx + c.w - 14 : c.al === "center" ? cx + c.w / 2 : cx + 14; x.fillText(String(v == null ? "" : v), tx, y + 14, c.w - 24); cx += c.w; });
+      x.textAlign = "left"; x.strokeStyle = "#dde4e1"; x.beginPath(); x.moveTo(L, y + rh); x.lineTo(L + W, y + rh); x.stroke(); y += rh;
+    });
+    return y;
+  }
+  function toJpgB64(c) { return c.toDataURL("image/jpeg", 0.9).split(",")[1]; }
+  function b64ToU8(b64) { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+  function u8ToB64(u8) { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+  function pdfOf(canvases) {
+    const enc = new TextEncoder(), chunks = [], offs = []; let len = 0;
+    const put = x => { const b = typeof x === "string" ? enc.encode(x) : x; chunks.push(b); len += b.length; };
+    const obj = (num, body) => { offs[num] = len; put(num + " 0 obj\n" + body + "\nendobj\n"); };
+    const n = canvases.length;
+    put("%PDF-1.4\n");
+    obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    obj(2, "<< /Type /Pages /Kids [" + canvases.map((_, i) => (3 + i * 3) + " 0 R").join(" ") + "] /Count " + n + " >>");
+    canvases.forEach((c, i) => {
+      const jpg = b64ToU8(toJpgB64(c)), P = 3 + i * 3, C = 4 + i * 3, I = 5 + i * 3, content = "q 595 0 0 842 0 0 cm /Im0 Do Q";
+      obj(P, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 " + I + " 0 R >> >> /Contents " + C + " 0 R >>");
+      obj(C, "<< /Length " + content.length + " >>\nstream\n" + content + "\nendstream");
+      offs[I] = len; put(I + " 0 obj\n<< /Type /XObject /Subtype /Image /Width " + c.width + " /Height " + c.height + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg.length + " >>\nstream\n"); put(jpg); put("\nendstream\nendobj\n");
+    });
+    const total = 2 + n * 3, xref = len, count = total + 1;
+    let xr = "xref\n0 " + count + "\n0000000000 65535 f \n"; for (let i = 1; i <= total; i++) xr += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+    put(xr); put("trailer\n<< /Size " + count + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF");
+    const out = new Uint8Array(len); let o = 0; chunks.forEach(c => { out.set(c, o); o += c.length; });
+    return u8ToB64(out);
+  }
+  /* share a file: system share sheet (WhatsApp, Messenger, Drive…) in the app, download in a browser */
+  async function shareFile(name, b64, mime, text, title) {
+    const P = window.Capacitor && window.Capacitor.Plugins;
+    if (P && P.Filesystem && P.Share) {
+      try {
+        const w = await P.Filesystem.writeFile({ path: name, data: b64, directory: "CACHE", recursive: true });
+        await P.Share.share({ title: title || db.inst, text: text || "", files: [w.uri], dialogTitle: "পাঠান" });
+        return;
+      } catch (e) { if (/cancel/i.test(String(e && (e.message || e)))) return; }
+    }
+    try {
+      const u = b64ToU8(b64), f = new File([u], name, { type: mime });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: title || db.inst, text: text || "" }); return; }
+    } catch (e) { if (e && e.name === "AbortError") return; }
+    const a = document.createElement("a"); a.href = "data:" + mime + ";base64," + b64; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    toast("ফাইল নামানো হয়েছে");
+  }
   function doShare(text, title) {
-    const P = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Share;
-    if (P && P.share) { P.share({ title: title || db.inst, text, dialogTitle: "পাঠান" }).catch(() => {}); return; }
+    const P = window.Capacitor && window.Capacitor.Plugins;
+    if (P && P.Share) { P.Share.share({ title: title || db.inst, text, dialogTitle: "পাঠান" }).catch(() => {}); return; }
     if (navigator.share) { navigator.share({ title: title || db.inst, text }).catch(() => {}); return; }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast("কপি হয়েছে"), () => toast("কপি করা যায়নি"));
     else toast("শেয়ার করা যাচ্ছে না");
+  }
+  const safeName = s => String(s || "file").replace(/[^\wঀ-৿-]+/g, "_").slice(0, 60);
+
+  /* ---------- documents ---------- */
+  async function docReceipt(s, p) {
+    const { c, x } = newPage(); const img = await loadImg(db.logo); let y = await drawHead(x, img, "ফি রসিদ", "রসিদ নম্বর: " + bn((p.date || "").replace(/-/g, "")) + "-" + s.code);
+    x.font = "bold 40px " + FONT; x.fillStyle = "#10201f"; y += 40;
+    const rows = [["নাম", s.name], ["ক্লাস ও রোল", s.cls + " · রোল " + bn(s.roll)], ["অভিভাবক", s.guardian || "—"], ["তারিখ", fdate(p.date)], ["ধরন", p.type || "ফি"], ["বেতনের মাস", p.months && p.months.length ? p.months.map(mLabel).join(", ") : "—"], ["নোট", p.note || "—"]];
+    rows.forEach(r => { x.font = "32px " + FONT; x.fillStyle = "#5b706d"; x.fillText(r[0], 120, y); x.fillStyle = "#10201f"; x.font = "bold 34px " + FONT; x.fillText(r[1], 480, y, PW - 560); y += 66; });
+    y += 30; x.fillStyle = "#e8f0ee"; x.fillRect(80, y, PW - 160, 170); x.fillStyle = "#10201f"; x.font = "34px " + FONT; x.fillText("জমা টাকা", 120, y + 30);
+    x.font = "bold 74px " + FONT; x.textAlign = "right"; x.fillText(taka(p.amount), PW - 120, y + 70); x.textAlign = "left";
+    x.font = "30px " + FONT; x.fillStyle = "#5b706d"; x.fillText("বর্তমান বকেয়া: " + taka(fee(s).due), 120, y + 120);
+    y += 230; x.fillStyle = "#10201f"; x.font = "30px " + FONT; x.fillText("অভিভাবকের স্বাক্ষর", 120, PH - 260); x.fillText("কর্তৃপক্ষের স্বাক্ষর", PW - 420, PH - 260);
+    x.strokeStyle = "#999"; x.beginPath(); x.moveTo(100, PH - 300); x.lineTo(460, PH - 300); x.moveTo(PW - 440, PH - 300); x.lineTo(PW - 80, PH - 300); x.stroke();
+    drawFoot(x); return [c];
+  }
+  async function docResult(ex, s) {
+    const { c, x } = newPage(); const img = await loadImg(db.logo); const r = res(ex, s), rows = examRows(ex);
+    let y = await drawHead(x, img, "ফলাফল — " + ex.name, ex.cls + " · রোল " + bn(s.roll) + " · " + s.name);
+    x.font = "bold 40px " + FONT; x.fillStyle = "#10201f"; y += 30;
+    const tr = ex.subjects.map(sub => { const v = r.mk[sub]; return { c: [sub, v == null ? "—" : bn(v), v == null ? "—" : (v < ex.pass ? "F" : gl(v)), v == null ? "" : (v < ex.pass ? "ফেল" : "পাস")], bad: v != null && v < ex.pass }; });
+    y = tableOf(x, y, [{ h: "বিষয়", w: 520 }, { h: "নম্বর", w: 240, al: "center" }, { h: "গ্রেড", w: 200, al: "center" }, { h: "ফলাফল", w: 200, al: "center" }], tr.concat([{ total: 1, c: ["মোট", r.total == null ? "—" : bn(r.total), r.gpa != null ? "GPA " + fgpa(r.gpa) : "", r.pass == null ? "" : r.pass ? "পাস" : "ফেল" ] }]));
+    y += 50; x.font = "32px " + FONT; x.fillStyle = "#10201f";
+    if (r.rank) x.fillText("ক্লাসে স্থান: " + bn(r.rank) + " / " + bn(rows.filter(z => z.r.pass != null).length), 80, y);
+    y += 60; x.font = "bold 32px " + FONT; x.fillText("শিক্ষকের মন্তব্য", 80, y); y += 46; x.font = "30px " + FONT; x.fillStyle = "#333";
+    const rm = wrapText(x, (r.mk.remark || "").trim() || "—", PW - 160); rm.slice(0, 5).forEach(l => { x.fillText(l, 80, y); y += 44; });
+    x.fillStyle = "#10201f"; x.font = "30px " + FONT; x.fillText("শ্রেণি শিক্ষক", 120, PH - 260); x.fillText("প্রধান শিক্ষক", PW - 420, PH - 260);
+    x.strokeStyle = "#999"; x.beginPath(); x.moveTo(100, PH - 300); x.lineTo(460, PH - 300); x.moveTo(PW - 440, PH - 300); x.lineTo(PW - 80, PH - 300); x.stroke();
+    drawFoot(x); return [c];
+  }
+  async function docRoutine(cls) {
+    const days = [0, 1, 2, 3, 4, 5, 6]; const pages = [];
+    const img = await loadImg(db.logo);
+    let { c, x } = newPage(); let y = await drawHead(x, img, "ক্লাস রুটিন", cls);
+    for (const d of days) {
+      const list = ((db.routine[cls] || {})[d] || []).slice().sort((a, b) => (a.from || "").localeCompare(b.from || ""));
+      const need = 120 + Math.max(1, list.length) * 58;
+      if (y + need > PH - 150) { pages.push(c); ({ c, x } = newPage()); y = await drawHead(x, img, "ক্লাস রুটিন", cls + " (চলমান)"); }
+      x.font = "bold 36px " + FONT; x.fillStyle = ACC(); x.fillText(DAYS[d], 80, y); y += 56;
+      const rows = list.length ? list.map(p => ({ c: [(p.from ? tfmt(p.from) : "") + (p.to ? " – " + tfmt(p.to) : ""), p.subject, p.teacher || ""] })) : [{ c: ["—", "এই দিনে রুটিন নেই", ""] }];
+      y = tableOf(x, y, [{ h: "সময়", w: 340 }, { h: "বিষয়", w: 440 }, { h: "শিক্ষক", w: 380 }], rows, { rh: 52 }) + 40;
+    }
+    pages.push(c); return pages;
+  }
+  async function docLedger(month, cls) {
+    const list = sorted(db.students.filter(s => !cls || s.cls === cls)).map(s => ({ s, f: fee(s) }));
+    const img = await loadImg(db.logo), pages = [];
+    const sumPaid = list.reduce((a, x) => a + x.f.payments.reduce((b, p) => { return b + (p.date && p.date.slice(0, 7) === month ? +p.amount || 0 : 0); }, 0), 0);
+    const sumDue = list.reduce((a, x) => a + x.f.due, 0);
+    const rowsAll = list.map(x => ({ c: [x.s.name, x.s.cls + " · " + bn(x.s.roll), taka(x.f.monthly), taka(x.f.payments.reduce((b, p) => b + (p.date && p.date.slice(0, 7) === month ? +p.amount || 0 : 0), 0)), taka(x.f.due), x.f.due ? "বকেয়া" : "ঠিক আছে"], bad: !!x.f.due }));
+    const PER = 22; let first = true;
+    for (let i = 0; i < Math.max(1, rowsAll.length); i += PER) {
+      const { c, x } = newPage(); let y = await drawHead(x, img, "হিসাব — " + mLabel(month), (cls || "সব ক্লাস") + " · শিক্ষার্থী " + bn(list.length));
+      y += 30;
+      y = tableOf(x, y, [{ h: "শিক্ষার্থী", w: 330 }, { h: "ক্লাস ও রোল", w: 230 }, { h: "মাসিক", w: 160, al: "right" }, { h: "এ মাসে জমা", w: 200, al: "right" }, { h: "মোট বকেয়া", w: 220, al: "right" }], rowsAll.slice(i, i + PER).map(r => ({ c: r.c.slice(0, 5), bad: r.bad })), { rh: 56 });
+      if (first) {
+        first = false; y += 40; x.font = "bold 34px " + FONT; x.fillStyle = "#10201f"; x.fillText("সারসংক্ষেপ", 80, y); y += 52;
+        x.font = "30px " + FONT; x.fillText("এ মাসে মোট জমা: " + taka(sumPaid), 80, y); y += 46; x.fillText("মোট বকেয়া: " + taka(sumDue), 80, y);
+      }
+      drawFoot(x, "পৃষ্ঠা " + bn(pages.length + 1)); pages.push(c);
+    }
+    return pages;
   }
   const mark = m => { db.sent[m.key] = { t: Date.now(), sig: m.sig }; save(); };
   const msgByKey = k => inbox().find(m => m.key === k);
@@ -915,10 +1158,19 @@
       sess = { role: "admin" }; setSess(sess); view = "home"; tmp = {}; render(true);
     },
     "viewer-in": () => {
-      const cls = $("vc") && $("vc").value, roll = val("vr"), code = val("vk");
-      const s = db.students.find(x => x.cls === cls && String(x.roll) === String(+roll || roll) && x.code === code);
-      if (!s) return toast("ক্লাস, রোল বা কোড মেলেনি");
+      const cls = $("vc") && $("vc").value, roll = normRoll(val("vr")), code = val("vk");
+      if (!roll) return toast("রোল নম্বর দিন");
+      const cands = db.students.filter(x => normRoll(x.roll) === roll && (!cls || x.cls === cls));
+      if (!cands.length) return toast("এই রোলের কোনো শিক্ষার্থী পাওয়া যায়নি। ক্লাসটি ঠিক আছে কিনা দেখুন");
+      const s = cands.find(x => String(x.code) === code);
+      if (!s) return toast(cands.length > 1 ? "ক্লাস বাছুন, একই রোল একাধিক ক্লাসে আছে" : "কোড ভুল। শিক্ষকের দেওয়া ৪ সংখ্যার কোড দিন");
       sess = { role: tmp.login, id: s.id }; setSess(sess); view = "home"; tmp = {}; render(true);
+    },
+    "teacher-in": () => {
+      const id = $("tp") && $("tp").value, t = db.teachers.find(x => x.id === id), code = val("tk");
+      if (!t) return toast("শিক্ষক বাছুন");
+      if (String(t.code) !== code) return toast("কোড ভুল। এডমিনের দেওয়া ৪ সংখ্যার কোড দিন");
+      sess = { role: "teacher", id: t.id }; setSess(sess); view = "att"; tmp = {}; render(true);
     },
     logout: () => { stopScan(); sess = null; setSess(null); stack = []; tmp = {}; view = "home"; render(true); },
     tab: el => switchTab(el.dataset.v),
@@ -967,7 +1219,7 @@
     },
     receipt: el => openSub({ n: "receipt", id: el.dataset.id, i: +el.dataset.i }),
     "share-receipt": el => { const s = S(el.dataset.id); doShare(receiptText(s, db.fees[s.id].payments[+el.dataset.i]), "ফি রসিদ"); },
-    "m-exam": () => openSub({ n: "exams" }), "m-notice": () => openSub({ n: "notices" }), "m-special": () => openSub({ n: "special" }), "m-set": () => openSub({ n: "settings" }), "m-back": () => openSub({ n: "backup" }),
+    "m-exam": () => openSub({ n: "exams" }), "m-notice": () => openSub({ n: "notices" }), "m-special": () => openSub({ n: "special" }), "m-set": () => openSub({ n: "settings" }), "m-back": () => openSub({ n: "backup" }), "m-ledger": () => { tmp = {}; openSub({ n: "ledger" }); },
     "m-routine": () => { tmp = {}; openSub({ n: "routine" }); }, "m-board": () => { tmp = {}; openSub({ n: "board" }); }, "m-contacts": () => { tmp = {}; openSub({ n: "contacts" }); }, "m-cards": () => { tmp = {}; openSub({ n: "cards" }); }, "m-vnotices": () => openSub({ n: "vnotices" }),
     "ex-new": () => openSub({ n: "exam-new" }),
     "ex-save": () => {
@@ -993,7 +1245,9 @@
       db.inst = val("iName"); db.classes = cls; if (fe > 0) db.monthlyDefault = fe; if (dd) db.dueDayDefault = dd; save(); toast("সংরক্ষিত হয়েছে"); render();
     },
     "cls-reset": () => { if (!confirm("ক্লাসের তালিকা প্লে থেকে অনার্স পর্যন্ত ডিফল্টে ফিরবে। নিশ্চিত?")) return; db.classes = DEF_CLASSES.slice(); save(); toast("ক্লাসের তালিকা বদলেছে"); render(); },
-    "lg-rm": () => { db.logo = null; save(); render(); },
+    "lg-rm": () => { db.logo = null; db.accent = null; save(); applyTheme(); render(); },
+    "accent-reset": () => { db.accent = null; save(); applyTheme(); render(); },
+    "accent-set": el => { db.accent = el.value; save(); applyTheme(); render(); },
     theme: el => { db.theme = el.dataset.v; save(); applyTheme(); render(); },
     "pin-save": () => { const p = val("npin"); if (p.length < 4) return toast("পিন কমপক্ষে ৪ সংখ্যার"); db.pin = p; save(); toast("পিন বদলানো হয়েছে"); render(); },
     "b-copy": () => {
@@ -1024,6 +1278,7 @@
     "c-save": () => {
       const cf = tmp.cf, name = val("cName"); if (!name) return toast("নাম দিন");
       const d = { name, phone: val("cPhone") }; d[cf.k === "teachers" ? "subject" : "role"] = val("cRole");
+      if (cf.k === "teachers") d.code = (cf.id && (db.teachers.find(x => x.id === cf.id) || {}).code) || code4();
       if (cf.id) Object.assign(db[cf.k].find(x => x.id === cf.id), d); else db[cf.k].push(Object.assign({ id: uid() }, d));
       save(); tmp.cf = null; toast("সংরক্ষিত হয়েছে"); render();
     },
@@ -1057,6 +1312,13 @@
         tmp.cardImg = c.toDataURL("image/png"); render();
       }, "image/png");
     },
+    "t-ex": el => { tmp.tex = el.dataset.id; render(true); },
+    "t-late": el => { const key = (tmp.tdate || today()) + "|" + (tmp.tcls || firstCls()); db.attendance[key] = db.attendance[key] || {}; const c = db.attendance[key][el.dataset.id]; db.attendance[key][el.dataset.id] = c === "L" ? "P" : "L"; save(); render(); },
+    "pdf-receipt": async el => { const s = S(el.dataset.id), p = db.fees[s.id].payments[+el.dataset.i]; toast("ফাইল তৈরি হচ্ছে…"); const pages = await docReceipt(s, p); await shareFile(safeName("রসিদ-" + s.name) + ".pdf", pdfOf(pages), "application/pdf", receiptText(s, p), "ফি রসিদ"); },
+    "jpg-receipt": async el => { const s = S(el.dataset.id), p = db.fees[s.id].payments[+el.dataset.i]; toast("ছবি তৈরি হচ্ছে…"); const pages = await docReceipt(s, p); await shareFile(safeName("রসিদ-" + s.name) + ".jpg", toJpgB64(pages[0]), "image/jpeg", receiptText(s, p), "ফি রসিদ"); },
+    "pdf-result": async el => { const ex = db.exams.find(e => e.id === el.dataset.ex), s = S(el.dataset.id); if (!ex || !s) return; toast("ফলাফল তৈরি হচ্ছে…"); const pages = await docResult(ex, s); await shareFile(safeName("ফলাফল-" + s.name + "-" + ex.name) + ".pdf", pdfOf(pages), "application/pdf", msgRes(ex, s, res(ex, s)), "ফলাফল"); },
+    "pdf-routine": async el => { const cls = el.dataset.id; toast("রুটিন তৈরি হচ্ছে…"); const pages = await docRoutine(cls); await shareFile(safeName("রুটিন-" + cls) + ".pdf", pdfOf(pages), "application/pdf", db.inst + " · " + cls + " ক্লাস রুটিন", "ক্লাস রুটিন"); },
+    "pdf-ledger": async () => { const m = tmp.lmon || nowYm(), c = tmp.lcls || ""; toast("হিসাব তৈরি হচ্ছে…"); const pages = await docLedger(m, c); await shareFile(safeName("হিসাব-" + m + (c ? "-" + c : "")) + ".pdf", pdfOf(pages), "application/pdf", db.inst + " · " + mLabel(m) + " হিসাব", "হিসাব"); },
     "sc-mode": el => { tmp.late = el.dataset.v === "L"; const p = $("scP"), l = $("scL"); if (p) p.classList.toggle("on", !tmp.late); if (l) l.classList.toggle("on", tmp.late); },
     "sc-manual": () => {
       const cls = $("mCls") && $("mCls").value, roll = val("mRoll"); if (!roll) return toast("রোল লিখুন");
@@ -1073,6 +1335,19 @@
     const t = e.target;
     if (t.id === "aD") { tmp.date = t.value || today(); render(); return; }
     if (t.id === "bD") { tmp.bdate = t.value || today(); render(); return; }
+    if (t.id === "accIn") { db.accent = t.value; save(); applyTheme(); render(); return; }
+    if (t.id === "tD") { tmp.tdate = t.value || today(); render(); return; }
+    if (t.id === "tC") { tmp.tcls = t.value; render(); return; }
+    if (t.id === "lM") { tmp.lmon = t.value || nowYm(); render(); return; }
+    if (t.id === "lC") { tmp.lcls = t.value; render(); return; }
+    if (t.dataset && t.dataset.chg === "tick") {
+      const key = (tmp.tdate || today()) + "|" + (tmp.tcls || firstCls()); db.attendance[key] = db.attendance[key] || {};
+      db.attendance[key][t.dataset.id] = t.checked ? "P" : "A"; save(); render(); return;
+    }
+    if (t.dataset && t.dataset.chg === "remark") {
+      const ex = db.exams.find(x => x.id === t.dataset.ex); if (!ex) return;
+      ex.marks[t.dataset.s] = ex.marks[t.dataset.s] || {}; ex.marks[t.dataset.s].remark = t.value.trim(); save(); toast("মন্তব্য সংরক্ষিত"); return;
+    }
     const c = t.dataset && t.dataset.chg; if (!c) return;
     if (c === "ptype") { tmp.pnote = val("pNote"); tmp.ptype = t.value; tmp.pamtUser = false; render(); }
     else if (c === "pamt") { tmp.pamt = val("pAmt"); tmp.pamtUser = true; }
