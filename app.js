@@ -720,7 +720,7 @@
     return { t: "আরও", h: `<section class="card nopad">
       ${item("m-special", "mega", "বিশেষ বিজ্ঞপ্তি", "জরুরি ঘোষণা, ছুটি, অনুষ্ঠান")}${item("m-notice", "bell", "সাধারণ নোটিশ", "সবার জন্য ঘোষণা")}${item("m-exam", "award", "পরীক্ষা ও ফলাফল", "নম্বর, GPA ও মেধাক্রম")}
       ${item("m-routine", "clock", "ক্লাস রুটিন", "প্রতিটি ক্লাসের সাপ্তাহিক রুটিন")}${item("m-board", "task", "আজকের ক্লাস ও পড়া", "প্রতিদিনের পড়া ও বাড়ির কাজ")}
-      ${item("m-contacts", "contacts", "শিক্ষক ও দায়িত্বপ্রাপ্ত", "নাম ও মোবাইল নম্বর")}${item("m-tsal", "wallet", "শিক্ষক বেতন ও হাজিরা", "বেতন পরিশোধ ও শিক্ষকের হাজিরা")}${item("m-cards", "id", "আইডি কার্ড (QR)", "শিক্ষার্থী ও শিক্ষক কার্ড")}
+      ${item("m-contacts", "contacts", "শিক্ষক ও দায়িত্বপ্রাপ্ত", "নাম ও মোবাইল নম্বর")}${item("m-tsal", "wallet", "শিক্ষক বেতন ও হাজিরা", "বেতন পরিশোধ ও শিক্ষকের হাজিরা")}${item("m-appshare", "share", "অ্যাপ আপডেট শেয়ার", "ডাউনলোড লিংক সবাইকে পাঠান")}${item("m-cards", "id", "আইডি কার্ড (QR)", "শিক্ষার্থী ও শিক্ষক কার্ড")}
       ${item("m-ledger", "wallet", "হিসাব ও প্রতিবেদন", "মাসিক হিসাব, জমার ধরন, পিডিএফ")}${item("m-set", "settings", "সেটিংস", "প্রতিষ্ঠানের নাম, রং, ক্লাস, পিন")}${item("m-back", "save", "ব্যাকআপ ও পুনরুদ্ধার", "ডেটা সুরক্ষিত রাখুন")}</section>
       <button class="btn ghost full" data-act="logout">${ic("logout", 18)} লগআউট</button>` };
   }
@@ -1480,6 +1480,7 @@
     "c-cancel": () => { tmp.cf = null; render(); },
     "upd-go": async () => { const P = window.Capacitor && window.Capacitor.Plugins; try { if (P && P.Browser) await P.Browser.open({ url: updState.url }); else window.open(updState.url, "_blank"); } catch (e) { window.open(updState.url, "_blank"); } },
     "upd-hide": () => { updState.hide = true; render(); },
+    "m-appshare": () => shareText(`${db.inst} · শিক্ষাসেতু অ্যাপের নতুন সংস্করণ\n\nডাউনলোড করুন:\nhttps://github.com/sbd-r/student-management-app/releases/download/latest/student-release.apk\n\nডাউনলোড করে আগের অ্যাপের উপরেই ইনস্টল করুন। আপনার তথ্য থাকবে।`),
     "m-tsal": () => { tmp = {}; openSub({ n: "tsal" }); },
     "m-tatt": () => { tmp = {}; openSub({ n: "tatt" }); },
     "t-pay": el => {
