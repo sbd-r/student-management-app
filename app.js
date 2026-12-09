@@ -438,10 +438,15 @@
     const first = !db.pin;
     let form = "";
     if (mode === "admin") {
-      form = `<div class="card"><h3>${first ? "প্রথমবার: একটি পিন ঠিক করুন" : "অ্যাডমিন পিন দিন"}</h3>
-        <label>পিন (কমপক্ষে ৪ সংখ্যা)</label><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
-        ${first ? '<label>পিন আবার লিখুন</label><input id="pin2" type="password" inputmode="numeric" maxlength="8" autocomplete="off">' : ""}
-        <button class="btn full" data-act="admin-in">প্রবেশ করুন</button></div>`;
+      const open = tmp.openInst;
+      if (!window.SMS_DB || !SMS_DB.available()) form = `<div class="card"><h3>সার্ভার সংযোগ নেই</h3><p class="hint">অ্যাডমিন প্রবেশের জন্য ইন্টারনেট লাগবে। সংযোগ আসলে আবার চেষ্টা করুন।</p></div>`;
+      else form = `<div class="card"><h3>${open ? "নতুন প্রতিষ্ঠান খুলুন" : "অ্যাডমিন প্রবেশ"}</h3>
+        ${open ? '<label>প্রতিষ্ঠানের নাম</label><input id="iname" autocomplete="off">' : ""}
+        <label>প্রতিষ্ঠান কোড</label><input id="icode" autocomplete="off" autocapitalize="none" placeholder="যেমন: sms-school">
+        <label>ইউজারনেম</label><input id="iuser" autocomplete="off" autocapitalize="none">
+        <label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="ipass" type="password" autocomplete="off">
+        <button class="btn full" data-act="${open ? "inst-open" : "admin-in"}">${open ? "প্রতিষ্ঠান খুলুন" : "প্রবেশ করুন"}</button>
+        <button class="btn ghost full" style="margin-top:10px" data-act="inst-toggle">${open ? "আগে থেকে প্রতিষ্ঠান আছে? প্রবেশ করুন" : "নতুন প্রতিষ্ঠান খুলতে চাই"}</button></div>`;
     } else if (mode === "teacher") {
       form = db.teachers.length ? `<div class="card"><h3>শিক্ষক হিসেবে প্রবেশ</h3>
         <label>আপনার নাম</label><select id="tp">${db.teachers.map(t => `<option value="${t.id}">${esc(t.name)}${t.subject ? " · " + esc(t.subject) : ""}</option>`).join("")}</select>
@@ -1222,14 +1227,26 @@
   const msgByKey = k => inbox().find(m => m.key === k);
   Object.assign(acts, {
     role: el => { tmp.login = el.dataset.v; render(); },
-    "admin-in": () => {
-      const p = val("pin");
-      if (!db.pin) {
-        if (p.length < 4) return toast("পিন কমপক্ষে ৪ সংখ্যার হতে হবে");
-        if (p !== val("pin2")) return toast("দুটি পিন মেলেনি");
-        db.pin = p; save();
-      } else if (p !== db.pin) return toast("পিন ভুল");
-      sess = { role: "admin" }; setSess(sess); view = "home"; tmp = {}; render(true);
+    "inst-toggle": () => { tmp.openInst = !tmp.openInst; render(); },
+    "admin-in": async () => {
+      const code = val("icode"), user = val("iuser"), pass = val("ipass");
+      if (!code || !user || !pass) return toast("প্রতিষ্ঠান কোড, ইউজারনেম ও পাসওয়ার্ড দিন");
+      try {
+        const m = await SMS_DB.login(code, user, pass);
+        if (m.role !== "admin") { await SMS_DB.logout(); return toast("এই অ্যাকাউন্ট অ্যাডমিন নয়"); }
+        sess = { role: "admin", inst: m.instId, code: m.code }; setSess(sess); view = "home"; tmp = {}; render(true);
+      } catch (e) { toast(e.message); }
+    },
+    "inst-open": async () => {
+      const name = val("iname"), code = val("icode"), user = val("iuser"), pass = val("ipass");
+      if (!name || !code || !user || !pass) return toast("নাম, কোড, ইউজারনেম ও পাসওয়ার্ড দিন");
+      if (pass.length < 6) return toast("পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে");
+      if (!/^[a-z0-9-]{3,30}$/.test(code.trim().toLowerCase())) return toast("কোডে শুধু ইংরেজি অক্ষর, সংখ্যা ও - থাকবে");
+      try {
+        const m = await SMS_DB.createInstitution(code, name, user, pass);
+        db.inst = name; save();
+        sess = { role: "admin", inst: m.instId, code: m.code }; setSess(sess); view = "home"; tmp = {}; render(true);
+      } catch (e) { toast(e.message); }
     },
     "viewer-in": () => {
       const cls = $("vc") && $("vc").value, roll = normRoll(val("vr")), code = val("vk");
@@ -1246,7 +1263,7 @@
       if (String(t.code) !== code) return toast("কোড ভুল। এডমিনের দেওয়া ৪ সংখ্যার কোড দিন");
       sess = { role: "teacher", id: t.id }; setSess(sess); view = "att"; tmp = {}; render(true);
     },
-    logout: () => { stopScan(); sess = null; setSess(null); stack = []; tmp = {}; view = "home"; render(true); },
+    logout: () => { stopScan(); SMS_DB && SMS_DB.logout(); sess = null; setSess(null); stack = []; tmp = {}; view = "home"; render(true); },
     tab: el => switchTab(el.dataset.v),
     back: () => closeSub(),
     "q-add": () => { if (!sess || sess.role !== "admin") return; const c = tmp.cls; tmp = { cls: c }; openSub({ n: "form" }); },
