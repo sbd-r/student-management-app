@@ -62,14 +62,18 @@
 
   /* ---------- storage (every access guarded) ---------- */
   const OLD_DEFAULT = "ষষ্ঠ,সপ্তম,অষ্টম";
-  const blank = () => ({ v: 3, pin: null, inst: "আপনার প্রতিষ্ঠান", logo: null, theme: "auto", classes: DEF_CLASSES.slice(), monthlyDefault: 500, dueDayDefault: 10, students: [], attendance: {}, fees: {}, exams: [], notices: [], special: [], teachers: [], staff: [], routine: {}, board: {}, sent: {} });
+  const blank = () => ({ v: 3, pin: null, inst: "আপনার প্রতিষ্ঠান", logo: null, theme: "auto", classes: DEF_CLASSES.slice(), monthlyDefault: 500, dueDayDefault: 10, students: [], attendance: {}, fees: {}, exams: [], notices: [], special: [], teachers: [], staff: [], routine: {}, board: {}, sent: {}, tatt: {}, tpay: [] });
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const d = Object.assign(blank(), JSON.parse(raw));
         if ((d.classes || []).join(",") === OLD_DEFAULT) d.classes = DEF_CLASSES.slice();
-        d.students.forEach(s => { if (!s.code) s.code = code4(); });
+        let sn = 0, tn = 0;
+        d.students.forEach(s => { if (!s.code) s.code = code4(); const m = /(\d+)$/.exec(s.sid || ""); if (m) sn = Math.max(sn, +m[1]); });
+        d.students.forEach(s => { if (!s.sid) s.sid = "S-" + String(++sn).padStart(3, "0"); });
+        d.teachers.forEach(t => { if (!t.code) t.code = code4(); const m = /(\d+)$/.exec(t.tid || ""); if (m) tn = Math.max(tn, +m[1]); });
+        d.teachers.forEach(t => { if (!t.tid) t.tid = "T-" + String(++tn).padStart(3, "0"); });
         return d;
       }
     } catch (e) {}
@@ -181,6 +185,13 @@
       payments: f.payments
     };
   }
+  const nextNum = (list, key, pre) => { let n = 0; list.forEach(x => { const m = /(\d+)$/.exec(x[key] || ""); if (m) n = Math.max(n, +m[1]); }); return pre + String(n + 1).padStart(3, "0"); };
+  const nextTid = () => nextNum(db.teachers, "tid", "T-");
+  const nextSid = () => nextNum(db.students, "sid", "S-");
+  const cardYear = () => bn(new Date().getFullYear() + 1);
+  // teacher attendance (db.tatt[date][teacherId] = "P" | "A") and salary payments (db.tpay)
+  const tPct = (id, ym) => { let p = 0, t = 0; Object.keys(db.tatt).forEach(d => { if (ym && d.slice(0, 7) !== ym) return; const v = db.tatt[d][id]; if (!v) return; t++; if (v === "P") p++; }); return t ? Math.round(p / t * 100) : null; };
+  const tPaid = (id, ym) => db.tpay.some(x => x.tp === id && x.month === ym);
   function attPct(id) {
     let p = 0, t = 0;
     Object.keys(db.attendance).forEach(k => { const v = db.attendance[k][id]; if (!v) return; t++; if (v !== "A") p++; });
@@ -603,7 +614,7 @@
     return { t: "আরও", h: `<section class="card nopad">
       ${item("m-special", "mega", "বিশেষ বিজ্ঞপ্তি", "জরুরি ঘোষণা, ছুটি, অনুষ্ঠান")}${item("m-notice", "bell", "সাধারণ নোটিশ", "সবার জন্য ঘোষণা")}${item("m-exam", "award", "পরীক্ষা ও ফলাফল", "নম্বর, GPA ও মেধাক্রম")}
       ${item("m-routine", "clock", "ক্লাস রুটিন", "প্রতিটি ক্লাসের সাপ্তাহিক রুটিন")}${item("m-board", "task", "আজকের ক্লাস ও পড়া", "প্রতিদিনের পড়া ও বাড়ির কাজ")}
-      ${item("m-contacts", "contacts", "শিক্ষক ও দায়িত্বপ্রাপ্ত", "নাম ও মোবাইল নম্বর")}${item("m-cards", "id", "আইডি কার্ড (QR)", "ক্লাস অনুযায়ী কার্ড")}
+      ${item("m-contacts", "contacts", "শিক্ষক ও দায়িত্বপ্রাপ্ত", "নাম ও মোবাইল নম্বর")}${item("m-tsal", "wallet", "শিক্ষক বেতন ও হাজিরা", "বেতন পরিশোধ ও শিক্ষকের হাজিরা")}${item("m-cards", "id", "আইডি কার্ড (QR)", "শিক্ষার্থী ও শিক্ষক কার্ড")}
       ${item("m-ledger", "wallet", "হিসাব ও প্রতিবেদন", "মাসিক হিসাব, জমার ধরন, পিডিএফ")}${item("m-set", "settings", "সেটিংস", "প্রতিষ্ঠানের নাম, রং, ক্লাস, পিন")}${item("m-back", "save", "ব্যাকআপ ও পুনরুদ্ধার", "ডেটা সুরক্ষিত রাখুন")}</section>
       <button class="btn ghost full" data-act="logout">${ic("logout", 18)} লগআউট</button>` };
   }
@@ -690,7 +701,7 @@
 
   /* ---------- teachers and responsible people ---------- */
   function contactRow(c, kind, admin) {
-    const sub = kind === "teachers" ? c.subject : c.role;
+    const sub = [kind === "teachers" ? c.subject : c.role, c.tid && bn(c.tid)].filter(Boolean).join(" · ");
     return `<div class="crow">${avatar({ name: c.name }, 40)}<span class="rt"><b>${esc(c.name)}</b><small>${esc(sub || "")}${c.phone ? " · " + bn(c.phone) : ""}</small></span>
       <span class="fa">${c.phone ? `<a class="ib" aria-label="কল" href="tel:${esc(c.phone)}">${ic("phone", 18)}</a><a class="ib wa" aria-label="হোয়াটসঅ্যাপ" href="${waLink(c.phone, "")}" target="_blank" rel="noopener">${ic("chat", 18)}</a>` : ""}${admin ? `<button class="ib" aria-label="সম্পাদনা" data-act="c-edit" data-k="${kind}" data-id="${c.id}">${ic("edit", 18)}</button>` : ""}</span></div>`;
   }
@@ -698,7 +709,10 @@
     const admin = sess.role === "admin", cf = tmp.cf;
     const form = admin && cf ? (() => { const cur = cf.id ? db[cf.k].find(x => x.id === cf.id) || {} : {}; const t = cf.k === "teachers";
       return `<section class="card"><h3>${cf.id ? "সম্পাদনা" : t ? "নতুন শিক্ষক" : "নতুন দায়িত্বপ্রাপ্ত"}</h3><label>নাম</label><input id="cName" value="${esc(cur.name)}"><label>মোবাইল নম্বর</label><input id="cPhone" inputmode="tel" value="${esc(cur.phone)}">
-      <label>${t ? "বিষয়" : "দায়িত্ব / পদবি"}</label><input id="cRole" value="${esc(t ? cur.subject : cur.role)}" placeholder="${t ? "যেমন: গণিত" : "যেমন: প্রধান শিক্ষক, অফিস সহকারী"}">${t && cur.code ? `<p class="hint">শিক্ষকের লগইন কোড: <b>${bn(cur.code)}</b> (এটি শিক্ষককে জানিয়ে দিন)</p>` : ""}
+      <label>${t ? "বিষয়" : "দায়িত্ব / পদবি"}</label><input id="cRole" value="${esc(t ? cur.subject : cur.role)}" placeholder="${t ? "যেমন: গণিত" : "যেমন: প্রধান শিক্ষক, অফিস সহকারী"}">
+      ${t ? `<div class="row2"><div><label>মাসিক বেতন (৳)</label><input id="cSal" inputmode="numeric" value="${esc(cur.salary || "")}"></div><div><label>যোগদানের তারিখ</label><input id="cJoin" type="date" value="${esc(cur.joined || "")}"></div></div>
+      <div class="row2"><div><label>রক্তের গ্রুপ</label><input id="cBlood" value="${esc(cur.blood || "")}" placeholder="যেমন: B+"></div><div><label>ঠিকানা</label><input id="cAddr" value="${esc(cur.address || "")}"></div></div>
+      ${cur.tid ? `<p class="hint">শিক্ষক আইডি: <b>${bn(cur.tid)}</b> · লগইন কোড: <b>${bn(cur.code)}</b> (এটি শিক্ষককে জানিয়ে দিন)</p>` : ""}` : ""}
       <div class="btns"><button class="btn" data-act="c-save">সংরক্ষণ</button><button class="btn ghost" data-act="c-cancel">বাতিল</button>${cf.id ? '<button class="btn danger" data-act="c-del">মুছুন</button>' : ""}</div></section>`; })() : "";
     const block = (k, title, ico) => `<section class="card nopad"><div class="card-h pad"><h3>${ic(ico, 18)} ${title}</h3>${admin ? `<button class="btn sm" data-act="c-add" data-k="${k}">${ic("plus", 16)} যোগ</button>` : ""}</div>${db[k].length ? db[k].map(c => contactRow(c, k, admin)).join("") : `<p class="hint pad">এখনো কেউ যোগ করা হয়নি।</p>`}</section>`;
     return { t: "শিক্ষক ও দায়িত্বপ্রাপ্ত", back: true, h: form + block("staff", "দায়িত্বপ্রাপ্ত ব্যক্তি", "shield") + block("teachers", "শিক্ষক", "users") };
@@ -747,37 +761,54 @@
 
   /* ---------- ID cards with QR, and the scanner ---------- */
   const qrOf = s => "SMS|" + s.id;
-  function cardHtml(s, big) {
-    return `<div class="idc ${big ? "big" : ""}"><div class="idc-h">${db.logo ? `<img alt="" src="${db.logo}">` : ""}<b>${esc(db.inst)}</b></div><div class="idc-b">${avatar(s, big ? 88 : 56)}<div class="idc-t"><b>${esc(s.name)}</b><small>${esc(s.cls)} · রোল ${bn(s.roll)}</small></div><div class="idc-q">${qrSvg(qrOf(s), big ? 120 : 84)}</div></div></div>`;
+  const qrTeacher = t => "SMST|" + t.id;
+  // printed fields, shared by the on-screen card and the saved image
+  const cardFields = (p, k) => k === "t"
+    ? [["আইডি", p.tid], ["বিষয়", p.subject], ["রক্তের গ্রুপ", p.blood], ["মোবাইল", p.phone && bn(p.phone)], ["যোগদান", p.joined && fdate(p.joined)], ["ঠিকানা", p.address]]
+    : [["আইডি", p.sid], ["রক্তের গ্রুপ", p.blood], ["অভিভাবক", p.guardian], ["অভিভাবকের মোবাইল", p.phone && bn(p.phone)], ["ভর্তি", p.admitted && fdate(p.admitted)], ["ঠিকানা", p.address]];
+  const cardSub = (p, k) => k === "t" ? "শিক্ষক" + (p.subject ? " · " + p.subject : "") : p.cls + " · রোল " + bn(p.roll);
+  function cardHtml(p, big, k) {
+    const f = cardFields(p, k), q = k === "t" ? qrTeacher(p) : qrOf(p);
+    return `<div class="idc ${big ? "big" : ""}"><div class="idc-h">${db.logo ? `<img alt="" src="${db.logo}">` : ""}<span class="idc-hi"><b>${esc(db.inst)}</b><small>${k === "t" ? "শিক্ষক পরিচয়পত্র" : "শিক্ষার্থী পরিচয়পত্র"} · ${cardYear()} পর্যন্ত বৈধ</small></span></div>
+      <div class="idc-b">${avatar(p, big ? 88 : 60)}<div class="idc-t"><b>${esc(p.name)}</b><small>${esc(cardSub(p, k))}</small></div><div class="idc-q">${qrSvg(q, big ? 110 : 84)}</div></div>
+      <dl class="idc-f">${f.map(([a, v]) => `<div><dt>${a}</dt><dd>${v ? esc(v) : "–"}</dd></div>`).join("")}</dl>
+      <div class="idc-s"><span>প্রতিষ্ঠান প্রধান</span></div></div>`;
   }
   function scrCards() {
+    const kind = tmp.ckind || "s";
+    const kinds = `<div class="chips" style="margin:0 0 10px"><button class="chip ${kind === "s" ? "on" : ""}" data-act="cd-kind" data-v="s">শিক্ষার্থী</button><button class="chip ${kind === "t" ? "on" : ""}" data-act="cd-kind" data-v="t">শিক্ষক</button></div>`;
+    if (kind === "t") return { t: "আইডি কার্ড", sub: "শিক্ষক", back: true, h: kinds + (db.teachers.length ? `<p class="hint" style="margin:0 0 10px">কার্ডে ছুঁলে বড় করে দেখা ও ছবি আকারে পাঠানো যাবে।</p><div class="cards">${db.teachers.map(t => `<button class="cardbtn" data-act="idcard" data-k="t" data-id="${t.id}">${cardHtml(t, false, "t")}</button>`).join("")}</div>` : `<section class="card">${empty("id", "এখনো কোনো শিক্ষক নেই", "আরও > শিক্ষক ও দায়িত্বপ্রাপ্ত থেকে যোগ করুন।")}</section>`) };
     const cls = tmp.ccls || (tmp.ccls = firstCls()), list = sorted(db.students.filter(s => s.cls === cls));
-    return { t: "আইডি কার্ড", sub: cls, back: true, h: classChips(cls, "cd-cls", false, true) + (list.length ? `<p class="hint" style="margin:0 0 10px">কার্ডে ছুঁলে বড় করে দেখা ও ছবি আকারে পাঠানো যাবে।</p><div class="cards">${list.map(s => `<button class="cardbtn" data-act="idcard" data-id="${s.id}">${cardHtml(s, false)}</button>`).join("")}</div>` : `<section class="card">${empty("id", "এই ক্লাসে কেউ নেই")}</section>`) };
+    return { t: "আইডি কার্ড", sub: cls, back: true, h: kinds + classChips(cls, "cd-cls", false, true) + (list.length ? `<p class="hint" style="margin:0 0 10px">কার্ডে ছুঁলে বড় করে দেখা ও ছবি আকারে পাঠানো যাবে।</p><div class="cards">${list.map(s => `<button class="cardbtn" data-act="idcard" data-id="${s.id}">${cardHtml(s, false)}</button>`).join("")}</div>` : `<section class="card">${empty("id", "এই ক্লাসে কেউ নেই")}</section>`) };
   }
   function scrIdCard(o) {
-    const s = S(o.id); if (!s) return { t: "", h: "" };
-    return { t: "আইডি কার্ড", sub: s.name, back: true, h: `${cardHtml(s, true)}
-      <div class="btns c"><button class="btn" data-act="card-img" data-id="${s.id}">${ic("share", 18)} ছবি আকারে পাঠান</button></div>
+    const p = o.k === "t" ? db.teachers.find(x => x.id === o.id) : S(o.id); if (!p) return { t: "", h: "" };
+    return { t: "আইডি কার্ড", sub: p.name, back: true, h: `${cardHtml(p, true, o.k)}
+      <div class="btns c"><button class="btn" data-act="card-img" data-k="${o.k || "s"}" data-id="${p.id}">${ic("share", 18)} ছবি আকারে পাঠান</button></div>
       ${tmp.cardImg ? `<section class="card" style="margin-top:14px;text-align:center"><img class="cardimg" alt="আইডি কার্ড" src="${tmp.cardImg}"><p class="hint">সরাসরি পাঠানো না গেলে এই ছবির স্ক্রিনশট নিন।</p></section>` : ""}` };
   }
-  function cardCanvas(s) {
+  function cardCanvas(p, k) {
     return new Promise(done => {
-      const W = 640, H = 400, c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+      const W = 640, H = 600, c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
       x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
-      const g = x.createLinearGradient(0, 0, W, 0); g.addColorStop(0, "#0d5c5e"); g.addColorStop(1, "#12806f"); x.fillStyle = g; x.fillRect(0, 0, W, 86);
+      const g = x.createLinearGradient(0, 0, W, 0); g.addColorStop(0, "#0d5c5e"); g.addColorStop(1, "#12806f"); x.fillStyle = g; x.fillRect(0, 0, W, 96);
       x.fillStyle = "#fff"; let fs = 32; x.font = "bold " + fs + "px sans-serif";
       while (x.measureText(db.inst).width > W - 48 && fs > 16) { fs -= 2; x.font = "bold " + fs + "px sans-serif"; }
-      x.fillText(db.inst, 24, 54);
+      x.fillText(db.inst, 24, 46);
+      x.font = "22px sans-serif"; x.fillStyle = "#d7f3ee"; x.fillText((k === "t" ? "শিক্ষক পরিচয়পত্র" : "শিক্ষার্থী পরিচয়পত্র") + " · " + cardYear() + " পর্যন্ত বৈধ", 24, 80);
       const finish = () => {
-        x.fillStyle = "#10201f"; x.font = "bold 34px sans-serif"; x.fillText(s.name, 190, 190, 250);
-        x.fillStyle = "#4b5f5c"; x.font = "26px sans-serif"; x.fillText(s.cls + " · রোল " + bn(s.roll), 190, 236, 250);
-        const Q = qrMatrix(qrOf(s)); if (Q) { const n = Q.length, cell = Math.floor(190 / (n + 4)), sz = cell * (n + 4), ox = W - sz - 24, oy = 120; x.fillStyle = "#fff"; x.fillRect(ox, oy, sz, sz); x.fillStyle = "#000"; for (let r = 0; r < n; r++) for (let q = 0; q < n; q++) if (Q[r][q]) x.fillRect(ox + (q + 2) * cell, oy + (r + 2) * cell, cell, cell); }
-        x.fillStyle = "#4b5f5c"; x.font = "20px sans-serif"; x.fillText("শিক্ষার্থী আইডি কার্ড", 24, H - 22);
+        x.fillStyle = "#10201f"; x.font = "bold 34px sans-serif"; x.fillText(p.name, 190, 176, 250);
+        x.fillStyle = "#4b5f5c"; x.font = "24px sans-serif"; x.fillText(cardSub(p, k), 190, 214, 250);
+        const Q = qrMatrix(k === "t" ? qrTeacher(p) : qrOf(p));
+        if (Q) { const n = Q.length, cell = Math.floor(170 / (n + 4)), sz = cell * (n + 4), ox = W - sz - 28, oy = 116; x.fillStyle = "#fff"; x.fillRect(ox, oy, sz, sz); x.fillStyle = "#000"; for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) if (Q[r][col]) x.fillRect(ox + (col + 2) * cell, oy + (r + 2) * cell, cell, cell); }
+        cardFields(p, k).forEach(([a, v], i) => { const cx = i % 2 ? 340 : 28, cy = 340 + Math.floor(i / 2) * 66; x.fillStyle = "#4b5f5c"; x.font = "17px sans-serif"; x.fillText(a, cx, cy); x.fillStyle = "#10201f"; x.font = "bold 22px sans-serif"; x.fillText(v ? String(v) : "–", cx, cy + 28, 280); });
+        x.strokeStyle = "#c9d6d3"; x.beginPath(); x.moveTo(24, H - 70); x.lineTo(W - 24, H - 70); x.stroke();
+        x.fillStyle = "#4b5f5c"; x.font = "18px sans-serif"; x.fillText("প্রতিষ্ঠান প্রধান", W - 220, H - 30);
         done(c);
       };
       x.save(); x.beginPath(); x.arc(100, 215, 64, 0, Math.PI * 2); x.closePath(); x.clip();
-      if (s.photo) { const im = new Image(); im.onload = () => { x.drawImage(im, 36, 151, 128, 128); x.restore(); finish(); }; im.onerror = () => { x.restore(); finish(); }; im.src = s.photo; }
-      else { x.fillStyle = "hsl(" + hue(s.name) + " 45% 40%)"; x.fillRect(36, 151, 128, 128); x.fillStyle = "#fff"; x.font = "bold 56px sans-serif"; x.textAlign = "center"; x.fillText([...String(s.name)][0] || "?", 100, 236); x.textAlign = "left"; x.restore(); finish(); }
+      if (p.photo) { const im = new Image(); im.onload = () => { x.drawImage(im, 36, 151, 128, 128); x.restore(); finish(); }; im.onerror = () => { x.restore(); finish(); }; im.src = p.photo; }
+      else { x.fillStyle = "hsl(" + hue(p.name) + " 45% 40%)"; x.fillRect(36, 151, 128, 128); x.fillStyle = "#fff"; x.font = "bold 56px sans-serif"; x.textAlign = "center"; x.fillText([...String(p.name)][0] || "?", 100, 236); x.textAlign = "left"; x.restore(); finish(); }
     });
   }
 
@@ -785,7 +816,9 @@
   function loadScript(src) { return new Promise((ok, no) => { const el = document.createElement("script"); el.src = src; el.onload = ok; el.onerror = no; document.head.appendChild(el); }); }
   function stopScan() { if (cam) { cam.stop = true; clearTimeout(cam.timer); try { cam.stream.getTracks().forEach(t => t.stop()); } catch (e) {} cam = null; } }
   const scanLine = (s, st, ok) => `<div class="scrow ${ok ? "" : "bad"}">${s ? avatar(s, 36) : ""}<span class="rt"><b>${s ? esc(s.name) : "অচেনা কার্ড"}</b><small>${s ? esc(s.cls) + " · রোল " + bn(s.roll) : "এই ফোনের ডেটায় নেই"}</small></span>${s ? pill({ P: "উপস্থিত", L: "দেরি" }[st], st.toLowerCase()) : ""}</div>`;
-  function markToday(s, st) { const key = today() + "|" + s.cls; db.attendance[key] = db.attendance[key] || {}; db.attendance[key][s.id] = st; save(); }
+  // a teacher scans into the class and date picked on the attendance screen; a student from another class is refused
+  const scanCtx = () => sess && sess.role === "teacher" ? { date: tmp.tdate || today(), cls: tmp.tcls || firstCls() } : { date: today(), cls: null };
+  function markToday(s, st) { const c = scanCtx(); if (c.cls && s.cls !== c.cls) return false; const key = c.date + "|" + s.cls; db.attendance[key] = db.attendance[key] || {}; db.attendance[key][s.id] = st; save(); return true; }
   function scanHit(s, st, ok) {
     const l = $("scl"), box = $("scst"); if (!l || !box) return;
     tmp.scanned = tmp.scanned || [];
@@ -800,7 +833,7 @@
     if (lastScan.id === id && now - lastScan.t < 4000) return; lastScan = { id, t: now };
     const s = S(id), st = tmp.late ? "L" : "P";
     if (!s) return scanHit(null, st, false);
-    markToday(s, st); scanHit(s, st, true);
+    scanHit(s, st, markToday(s, st));
   }
   async function startScan() {
     stopScan();
@@ -832,7 +865,7 @@
   }
   function scrScan() {
     const sc = tmp.scanned || [];
-    return { t: "QR স্ক্যান", sub: "আজকের হাজিরা", back: true, after: startScan, h: `
+    return { t: "QR স্ক্যান", sub: sess && sess.role === "teacher" ? fdate(tmp.tdate || today()) + " · " + (tmp.tcls || firstCls()) : "আজকের হাজিরা", back: true, after: startScan, h: `
       <section class="card scan"><div class="vwrap"><video id="vid" playsinline muted></video><div class="reticle"></div></div>
       <div class="chips" style="margin:12px 0 8px"><button class="chip ${tmp.late ? "" : "on"}" id="scP" data-act="sc-mode" data-v="P">উপস্থিত</button><button class="chip ${tmp.late ? "on" : ""}" id="scL" data-act="sc-mode" data-v="L">দেরি</button></div>
       <div id="scst" class="scst">ক্যামেরা চালু হচ্ছে…</div></section>
@@ -916,9 +949,12 @@
     const key = date + "|" + cls, marks = db.attendance[key] || {}, list = sorted(db.students.filter(s => s.cls === cls));
     const pres = list.filter(s => marks[s.id] === "P" || marks[s.id] === "L").length;
     const rows = list.map(s => { const st = marks[s.id] || "A"; return `<label class="tick ${st === "A" ? "" : "on"}"><input type="checkbox" data-chg="tick" data-id="${s.id}" ${st === "A" ? "" : "checked"}>${avatar(s, 40)}<span class="rt"><b>${esc(s.name)}</b><small>রোল ${bn(s.roll)}${st === "L" ? " · দেরি" : ""}</small></span><button class="late ${st === "L" ? "on" : ""}" data-act="t-late" data-id="${s.id}">দেরি</button></label>`; }).join("");
+    const selfDone = !!(db.tatt[today()] || {})[sess.id];
     return { t: "হাজিরা", sub: fdate(date), h: `
+      <section class="card selfck"><div class="card-h"><div><h3>আমার হাজিরা</h3><small class="muted">${selfDone ? "আজকের হাজিরা দেওয়া হয়েছে" : "আজকের হাজিরা এখনো দেওয়া হয়নি"}</small></div>${selfDone ? "" : '<button class="btn sm" data-act="t-self">হাজিরা দিন</button>'}</div></section>
       <section class="card"><div class="row2"><div><label>তারিখ</label><input type="date" id="tD" value="${date}"></div><div><label>ক্লাস</label><select id="tC">${classOpts(cls)}</select></div></div>
       <p class="hint">টিক দিলে উপস্থিত, টিক না দিলে অনুপস্থিত। দেরি হলে "দেরি" চাপুন।</p></section>
+      <button class="btn ghost full" style="margin:0 0 12px" data-act="q-scan">${ic("qr", 18)} QR কার্ড স্ক্যান করে হাজিরা নিন</button>
       ${list.length ? `<div class="tiles three">${tile(bn(pres), "উপস্থিত", "ok")}${tile(bn(list.length - pres), "অনুপস্থিত", list.length - pres ? "bad" : "")}${tile(bn(list.filter(s => marks[s.id] === "L").length), "দেরি")}</div><section class="card nopad">${rows}</section>` : `<section class="card">${empty("users", "এই ক্লাসে কোনো শিক্ষার্থী নেই")}</section>`}` };
   }
   function scrTRes() {
@@ -933,14 +969,36 @@
   }
   function scrTMore() {
     const t = db.teachers.find(x => x.id === sess.id) || { name: "শিক্ষক" };
-    return { t: t.name, sub: "শিক্ষক", h: `<section class="card prof">${avatar({ name: t.name }, 80)}<h2>${esc(t.name)}</h2><p class="muted">${esc(t.subject || "")}</p></section>
+    const m = nowYm(), pct = tPct(t.id, m), paid = tPaid(t.id, m);
+    return { t: t.name, sub: "শিক্ষক", h: `<section class="card prof">${avatar({ name: t.name }, 80)}<h2>${esc(t.name)}</h2><p class="muted">${esc(t.subject || "")}${t.tid ? " · " + bn(t.tid) : ""}</p></section>
+      <section class="card"><h3>এই মাসের হিসাব</h3><div class="tiles two">${tile(pct == null ? "–" : bn(pct) + "%", "হাজিরা", pct == null ? "mute" : pct >= 75 ? "ok" : "bad")}${tile(paid ? "পরিশোধিত" : "বাকি", "বেতন", paid ? "ok" : "mute")}</div></section>
       <button class="btn ghost full" data-act="logout">${ic("logout", 18)} লগআউট</button>` };
+  }
+
+  /* ---------- teacher salary and attendance (admin) ---------- */
+  function scrTSal() {
+    const m = tmp.tsm || (tmp.tsm = nowYm()), list = db.teachers.slice();
+    const due = list.reduce((a, t) => a + (tPaid(t.id, m) ? 0 : (+t.salary || 0)), 0), paid = list.filter(t => tPaid(t.id, m)).length;
+    const rows = list.map(t => { const p = tPaid(t.id, m), pct = tPct(t.id, m); return `<div class="srow"><span class="rt"><b>${esc(t.name)}</b><small>${esc(t.tid || "")} · ${t.salary ? taka(t.salary) : "বেতন নির্ধারিত নয়"} · হাজিরা ${pct == null ? "–" : bn(pct) + "%"}</small></span><button class="chip ${p ? "on" : ""}" data-act="t-pay" data-id="${t.id}">${p ? "পরিশোধিত" : "পরিশোধ"}</button></div>`; }).join("");
+    return { t: "শিক্ষক বেতন ও হাজিরা", back: true, h: `
+      <section class="card"><label>মাস</label><input type="month" id="tsM" value="${m}"></section>
+      ${list.length ? `<div class="tiles three">${tile(bn(paid) + "/" + bn(list.length), "পরিশোধিত", "ok")}${tile(taka(due), "বাকি বেতন", due ? "bad" : "ok")}${tile(taka(list.reduce((a, t) => a + (+t.salary || 0), 0)), "মোট বেতন")}</div>
+      <section class="card nopad">${rows}</section>` : `<section class="card">${empty("users", "আগে শিক্ষক যোগ করুন", "আরও > শিক্ষক ও দায়িত্বপ্রাপ্ত থেকে যোগ করুন।")}</section>`}
+      <div class="btns c"><button class="btn ghost" data-act="m-tatt">${ic("check", 18)} শিক্ষকের হাজিরা</button></div>` };
+  }
+  function scrTeacherAtt() {
+    const date = tmp.ttd || (tmp.ttd = today()), day = db.tatt[date] || {}, list = db.teachers.slice();
+    const pres = list.filter(t => day[t.id] === "P").length;
+    const rows = list.map(t => `<label class="tick ${day[t.id] === "P" ? "on" : ""}"><input type="checkbox" data-chg="ttick" data-id="${t.id}" ${day[t.id] === "P" ? "checked" : ""}>${avatar({ name: t.name }, 40)}<span class="rt"><b>${esc(t.name)}</b><small>${esc(t.tid || "")}${t.subject ? " · " + esc(t.subject) : ""}</small></span></label>`).join("");
+    return { t: "শিক্ষকের হাজিরা", sub: fdate(date), back: true, h: `
+      <section class="card"><label>তারিখ</label><input type="date" id="ttD" value="${date}"><p class="hint">টিক দিলে উপস্থিত, টিক না দিলে অনুপস্থিত।</p></section>
+      ${list.length ? `<div class="tiles two">${tile(bn(pres), "উপস্থিত", "ok")}${tile(bn(list.length - pres), "অনুপস্থিত", list.length - pres ? "bad" : "")}</div><section class="card nopad">${rows}</section>` : `<section class="card">${empty("users", "এখনো কোনো শিক্ষক নেই")}</section>`}` };
   }
 
   /* ---------- router ---------- */
   const ADMIN_TABS = [["home", "হোম", "home", scrHome], ["students", "শিক্ষার্থী", "users", scrStudents], ["att", "হাজিরা", "check", scrAtt], ["fee", "বেতন", "wallet", scrFee], ["more", "আরও", "grid", scrMore]];
   const V_TABS = [["home", "হোম", "home", scrVHome], ["att", "হাজিরা", "check", scrVAtt], ["fee", "বেতন", "wallet", scrVFee], ["res", "ফলাফল", "award", scrVRes], ["more", "আরও", "grid", scrVMore]];
-  const SUBS = { ledger: scrLedger, profile: scrProfile, form: scrForm, pay: scrPay, receipt: scrReceipt, exams: scrExams, "exam-new": scrExamNew, exam: scrExam, notices: scrNotices, special: scrSpecial, settings: scrSettings, backup: scrBackup,
+  const SUBS = { ledger: scrLedger, tsal: scrTSal, tatt: scrTeacherAtt, profile: scrProfile, form: scrForm, pay: scrPay, receipt: scrReceipt, exams: scrExams, "exam-new": scrExamNew, exam: scrExam, notices: scrNotices, special: scrSpecial, settings: scrSettings, backup: scrBackup,
     inbox: scrInbox, contacts: scrContacts, routine: scrRoutine, board: scrBoard, cards: scrCards, idcard: scrIdCard, scan: scrScan, vnotices: scrVNotices };
 
   function render(toTop) {
@@ -1193,7 +1251,7 @@
       if (db.students.some(s => s.id !== el.dataset.id && s.cls === cls && String(s.roll) === String(roll))) return toast("এই ক্লাসে এই রোল আগে থেকেই আছে");
       const dd = +d.dueDay; if (d.dueDay && !(dd >= 1 && dd <= 28)) return toast("তারিখ ১ থেকে ২৮-এর মধ্যে দিন");
       const data = { name, roll, cls, guardian: d.guardian, phone: d.phone, address: d.address, blood: d.blood, admitted: d.admitted || today(), monthly: +d.monthly || null, dueDay: d.dueDay ? dd : null, feeStart: okYm(d.feeStart) ? d.feeStart : null, photo: d.photo || null };
-      if (el.dataset.id) Object.assign(S(el.dataset.id), data); else db.students.push(Object.assign({ id: uid(), code: code4() }, data));
+      if (el.dataset.id) Object.assign(S(el.dataset.id), data); else db.students.push(Object.assign({ id: uid(), code: code4(), sid: nextSid() }, data));
       save(); toast("সংরক্ষিত হয়েছে"); tmp = {}; closeSub();
     },
     "del-s": el => {
@@ -1275,10 +1333,19 @@
     "c-add": el => { tmp.cf = { k: el.dataset.k }; render(); window.scrollTo(0, 0); },
     "c-edit": el => { tmp.cf = { k: el.dataset.k, id: el.dataset.id }; render(); window.scrollTo(0, 0); },
     "c-cancel": () => { tmp.cf = null; render(); },
+    "m-tsal": () => { tmp = {}; openSub({ n: "tsal" }); },
+    "m-tatt": () => { tmp = {}; openSub({ n: "tatt" }); },
+    "t-pay": el => {
+      const m = tmp.tsm || nowYm(), i = db.tpay.findIndex(x => x.tp === el.dataset.id && x.month === m), t = db.teachers.find(x => x.id === el.dataset.id);
+      if (i >= 0) { if (!confirm("এই মাসের বেতন পরিশোধ বাতিল করবেন?")) return; db.tpay.splice(i, 1); }
+      else db.tpay.push({ id: uid(), tp: el.dataset.id, month: m, amount: (t && +t.salary) || 0, date: today() });
+      save(); render();
+    },
+    "t-self": () => { const d = today(); db.tatt[d] = db.tatt[d] || {}; db.tatt[d][sess.id] = "P"; save(); toast("হাজিরা দেওয়া হয়েছে"); render(); },
     "c-save": () => {
       const cf = tmp.cf, name = val("cName"); if (!name) return toast("নাম দিন");
       const d = { name, phone: val("cPhone") }; d[cf.k === "teachers" ? "subject" : "role"] = val("cRole");
-      if (cf.k === "teachers") d.code = (cf.id && (db.teachers.find(x => x.id === cf.id) || {}).code) || code4();
+      if (cf.k === "teachers") { const old = (cf.id && db.teachers.find(x => x.id === cf.id)) || {}; Object.assign(d, { code: old.code || code4(), tid: old.tid || nextTid(), salary: +val("cSal") || null, joined: val("cJoin") || null, blood: val("cBlood"), address: val("cAddr") }); }
       if (cf.id) Object.assign(db[cf.k].find(x => x.id === cf.id), d); else db[cf.k].push(Object.assign({ id: uid() }, d));
       save(); tmp.cf = null; toast("সংরক্ষিত হয়েছে"); render();
     },
@@ -1303,9 +1370,10 @@
     "b-share": () => doShare(boardText(tmp.bcls, tmp.bdate), "ক্লাস ও পড়া"),
     /* id cards and scanner */
     "cd-cls": el => { tmp.ccls = el.dataset.v; render(); },
-    idcard: el => openSub({ n: "idcard", id: el.dataset.id }),
+    idcard: el => openSub({ n: "idcard", id: el.dataset.id, k: el.dataset.k }),
+    "cd-kind": el => { tmp.ckind = el.dataset.v; render(); },
     "card-img": async el => {
-      const s = S(el.dataset.id); const c = await cardCanvas(s);
+      const s = el.dataset.k === "t" ? db.teachers.find(x => x.id === el.dataset.id) : S(el.dataset.id); const c = await cardCanvas(s, el.dataset.k);
       c.toBlob(b => {
         const file = b ? new File([b], "id-card.png", { type: "image/png" }) : null;
         if (file && navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: s.name }).catch(() => {}); return; }
@@ -1324,7 +1392,7 @@
       const cls = $("mCls") && $("mCls").value, roll = val("mRoll"); if (!roll) return toast("রোল লিখুন");
       const s = db.students.find(x => x.cls === cls && String(x.roll) === String(+roll || roll));
       if (!s) return toast("এই ক্লাসে এই রোলের কেউ নেই");
-      const st = tmp.late ? "L" : "P"; markToday(s, st); scanHit(s, st, true); const r = $("mRoll"); if (r) r.value = "";
+      const st = tmp.late ? "L" : "P"; scanHit(s, st, markToday(s, st)); const r = $("mRoll"); if (r) r.value = "";
     }
   });
   document.addEventListener("click", e => {
@@ -1336,6 +1404,9 @@
     if (t.id === "aD") { tmp.date = t.value || today(); render(); return; }
     if (t.id === "bD") { tmp.bdate = t.value || today(); render(); return; }
     if (t.id === "accIn") { db.accent = t.value; save(); applyTheme(); render(); return; }
+    if (t.id === "ttD") { tmp.ttd = t.value || today(); render(); return; }
+    if (t.id === "tsM") { tmp.tsm = t.value || nowYm(); render(); return; }
+    if (t.dataset && t.dataset.chg === "ttick") { const d = tmp.ttd || today(); db.tatt[d] = db.tatt[d] || {}; db.tatt[d][t.dataset.id] = t.checked ? "P" : "A"; save(); render(); return; }
     if (t.id === "tD") { tmp.tdate = t.value || today(); render(); return; }
     if (t.id === "tC") { tmp.tcls = t.value; render(); return; }
     if (t.id === "lM") { tmp.lmon = t.value || nowYm(); render(); return; }

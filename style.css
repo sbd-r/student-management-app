@@ -267,3 +267,19 @@ table.grid{width:100%;border-collapse:collapse;font-size:14px}
 .remark{background:var(--bg);border-radius:12px;padding:10px 12px;margin:10px 0 0;font-size:15px}
 .btns .btn{flex:1 1 auto}
 .hero .mono.img img{border-radius:22px}
+
+/* richer ID cards */
+.idc-hi{display:flex;flex-direction:column;min-width:0}
+.idc-hi small{opacity:.85;font-size:11.5px}
+.idc-f{display:grid;grid-template-columns:1fr 1fr;gap:9px 14px;margin:0;padding:0 14px 12px}
+.idc-f dt{font-size:11px;color:#4b5f5c}
+.idc-f dd{margin:0;font-size:13.5px;font-weight:600;color:#10201f;overflow-wrap:anywhere}
+.idc-s{display:flex;justify-content:flex-end;padding:0 14px 12px}
+.idc-s span{font-size:11px;color:#4b5f5c;border-top:1px dashed #9fb3af;padding-top:4px;min-width:130px;text-align:center}
+.idc.big .idc-f dd{font-size:16px}
+.idc.big .idc-f dt{font-size:12px}
+/* teacher salary and self attendance */
+.srow{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
+.srow .rt{flex:1;min-width:0}
+.srow .chip{margin:0;flex:none}
+.selfck .card-h{align-items:center}
