@@ -283,3 +283,4 @@ table.grid{width:100%;border-collapse:collapse;font-size:14px}
 .srow .rt{flex:1;min-width:0}
 .srow .chip{margin:0;flex:none}
 .selfck .card-h{align-items:center}
+.upd{border:1px solid var(--brand)}

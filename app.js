@@ -1001,6 +1001,22 @@
   const SUBS = { ledger: scrLedger, tsal: scrTSal, tatt: scrTeacherAtt, profile: scrProfile, form: scrForm, pay: scrPay, receipt: scrReceipt, exams: scrExams, "exam-new": scrExamNew, exam: scrExam, notices: scrNotices, special: scrSpecial, settings: scrSettings, backup: scrBackup,
     inbox: scrInbox, contacts: scrContacts, routine: scrRoutine, board: scrBoard, cards: scrCards, idcard: scrIdCard, scan: scrScan, vnotices: scrVNotices };
 
+  /* ---------- app update check: the release says which build it is ---------- */
+  const APP_BUILD = 0; // the build workflow replaces this with its run number
+  const UPD_API = "https://api.github.com/repos/sbd-r/student-management-app/releases/latest";
+  let updState = null;
+  async function checkUpdate() {
+    if (!APP_BUILD) return;
+    try {
+      const r = await fetch(UPD_API, { headers: { Accept: "application/vnd.github+json" } });
+      if (!r.ok) return;
+      const j = await r.json(), n = +((/build (\d+)/.exec(j.body || "") || [])[1]);
+      const a = (j.assets || []).find(x => x.name === "student-release.apk");
+      if (n > APP_BUILD && a) { updState = { n, url: a.browser_download_url, hide: false }; render(); }
+    } catch (e) {}
+  }
+  const updBanner = () => `<section class="card upd"><h3>নতুন আপডেট এসেছে</h3><p class="hint">বিল্ড ${bn(updState.n)} ডাউনলোড করে ইনস্টল করুন। আপনার সব তথ্য থাকবে।</p><div class="btns"><button class="btn sm" data-act="upd-go">ডাউনলোড ও ইনস্টল</button><button class="btn ghost sm" data-act="upd-hide">পরে</button></div></section>`;
+
   function render(toTop) {
     const top = stack[stack.length - 1];
     if (cam && !(top && top.n === "scan")) stopScan();
@@ -1023,7 +1039,7 @@
         ${admin ? `<button class="hb bell" data-act="inbox" aria-label="বার্তা কেন্দ্র">${ic("bell", 22)}${pc ? `<i class="badge">${pc > 99 ? "৯৯+" : bn(pc)}</i>` : ""}</button>` : `<span class="rolepill">${role}</span>`}</div>`;
       hdr.hidden = false;
     } else hdr.hidden = true;
-    app.innerHTML = scr.h;
+    app.innerHTML = (sess && updState && !updState.hide ? updBanner() : "") + scr.h;
     if (toTop) window.scrollTo(0, 0);
     wire();
     if (scr.after) scr.after();
@@ -1333,6 +1349,8 @@
     "c-add": el => { tmp.cf = { k: el.dataset.k }; render(); window.scrollTo(0, 0); },
     "c-edit": el => { tmp.cf = { k: el.dataset.k, id: el.dataset.id }; render(); window.scrollTo(0, 0); },
     "c-cancel": () => { tmp.cf = null; render(); },
+    "upd-go": async () => { const P = window.Capacitor && window.Capacitor.Plugins; try { if (P && P.Browser) await P.Browser.open({ url: updState.url }); else window.open(updState.url, "_blank"); } catch (e) { window.open(updState.url, "_blank"); } },
+    "upd-hide": () => { updState.hide = true; render(); },
     "m-tsal": () => { tmp = {}; openSub({ n: "tsal" }); },
     "m-tatt": () => { tmp = {}; openSub({ n: "tatt" }); },
     "t-pay": el => {
@@ -1432,4 +1450,5 @@
 
   applyTheme();
   render(true);
+  setTimeout(checkUpdate, 1500);
 })();

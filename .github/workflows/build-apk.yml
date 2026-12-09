@@ -34,6 +34,7 @@ jobs:
           mkdir -p www/assets
           cp index.html app.js style.css www/
           cp assets/logo.png www/assets/
+          sed -i "s/const APP_BUILD = 0;/const APP_BUILD = ${{ github.run_number }};/" www/app.js
 
       - name: Create Android project
         run: npx cap add android
@@ -100,6 +101,7 @@ jobs:
           tag_name: latest
           name: Student Manager ${{ github.run_number }}
           make_latest: true
+          body: build ${{ github.run_number }}
           files: student-release.apk
 
       - name: Prepare debug APK (no signing key set yet)
@@ -120,4 +122,5 @@ jobs:
           tag_name: latest
           name: Student Manager ${{ github.run_number }}
           make_latest: true
+          body: build ${{ github.run_number }}
           files: student-release.apk
