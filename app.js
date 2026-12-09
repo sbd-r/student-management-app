@@ -82,6 +82,9 @@
   let db = load();
   function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast("সংরক্ষণ করা যায়নি, জায়গা কম থাকতে পারে"); } }
   const getSess = () => { try { return JSON.parse(sessionStorage.getItem(SESS) || "null"); } catch (e) { return null; } };
+  const ADM = "sms.adm";
+  const getAdm = () => { try { return JSON.parse(localStorage.getItem(ADM) || "null"); } catch (e) { return null; } };
+  const setAdm = v => { try { v ? localStorage.setItem(ADM, JSON.stringify(v)) : localStorage.removeItem(ADM); } catch (e) {} };
   const setSess = s => { try { s ? sessionStorage.setItem(SESS, JSON.stringify(s)) : sessionStorage.removeItem(SESS); } catch (e) {} };
   function applyTheme() {
     const r = document.documentElement;
@@ -438,8 +441,12 @@
     const first = !db.pin;
     let form = "";
     if (mode === "admin") {
-      const open = tmp.openInst;
-      if (!window.SMS_DB || !SMS_DB.available()) form = `<div class="card"><h3>সার্ভার সংযোগ নেই</h3><p class="hint">অ্যাডমিন প্রবেশের জন্য ইন্টারনেট লাগবে। সংযোগ আসলে আবার চেষ্টা করুন।</p></div>`;
+      const open = tmp.openInst, adm = getAdm();
+      if (!open && adm && db.pin) form = `<div class="card"><h3>অ্যাডমিন প্রবেশ</h3><p class="hint">${esc(adm.code)} · ${esc(adm.user)}</p>
+        <label>PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
+        <button class="btn full" data-act="pin-open">প্রবেশ করুন</button>
+        <button class="btn ghost full" style="margin-top:10px" data-act="adm-reset">অন্য অ্যাকাউন্টে লগইন করুন</button></div>`;
+      else if (!window.SMS_DB || !SMS_DB.available()) form = `<div class="card"><h3>সার্ভার সংযোগ নেই</h3><p class="hint">অ্যাডমিন প্রবেশের জন্য ইন্টারনেট লাগবে। সংযোগ আসলে আবার চেষ্টা করুন।</p></div>`;
       else form = `<div class="card"><h3>${open ? "নতুন প্রতিষ্ঠান খুলুন" : "অ্যাডমিন প্রবেশ"}</h3>
         ${open ? '<label>প্রতিষ্ঠানের নাম</label><input id="iname" autocomplete="off">' : ""}
         <label>প্রতিষ্ঠান কোড</label><input id="icode" autocomplete="off" autocapitalize="none" placeholder="যেমন: sms-school">
@@ -672,7 +679,7 @@
       <label>ক্লাসের তালিকা (কমা দিয়ে)</label><textarea id="iCls">${esc(db.classes.join(", "))}</textarea>
       <div class="btns"><button class="btn" data-act="set-save">সংরক্ষণ</button><button class="btn ghost" data-act="cls-reset">প্লে থেকে অনার্স তালিকা</button></div></section>
       <section class="card"><h3>থিম</h3><div class="chips">${[["auto", "ফোন অনুযায়ী"], ["light", "দিন"], ["dark", "রাত"]].map(x => `<button class="chip ${db.theme === x[0] ? "on" : ""}" data-act="theme" data-v="${x[0]}">${x[1]}</button>`).join("")}</div></section>
-      <section class="card"><h3>অ্যাডমিন পিন বদলান</h3><label>নতুন পিন (কমপক্ষে ৪ সংখ্যা)</label><input id="npin" type="password" inputmode="numeric" maxlength="8"><button class="btn ghost full" data-act="pin-save">পিন বদলান</button></section>` };
+      <section class="card"><h3>অফলাইন PIN</h3><p class="hint">ইন্টারনেট ছাড়া অ্যাডমিন প্যানেল খুলতে এই PIN লাগবে।</p><label>নতুন PIN (কমপক্ষে ৪ সংখ্যা)</label><input id="npin" type="password" inputmode="numeric" maxlength="8"><button class="btn ghost full" data-act="pin-save">পিন বদলান</button></section>` };
   }
   function scrBackup() {
     return { t: "ব্যাকআপ", back: true, h: `<section class="card"><h3>ডেটা কপি করুন</h3><p class="muted">সব তথ্য (ছবিসহ) একটি কোডে কপি হবে। নিরাপদ জায়গায় (যেমন নিজের মেসেজে) রেখে দিন। এই কোডে সবার ব্যক্তিগত তথ্য থাকে, তাই অন্য কাউকে দেবেন না।</p><button class="btn full" data-act="b-copy">${ic("save", 18)} ডেটা কপি করুন</button></section>
@@ -1234,9 +1241,17 @@
       try {
         const m = await SMS_DB.login(code, user, pass);
         if (m.role !== "admin") { await SMS_DB.logout(); return toast("এই অ্যাকাউন্ট অ্যাডমিন নয়"); }
+        setAdm({ inst: m.instId, code: m.code, user: val("iuser") });
         sess = { role: "admin", inst: m.instId, code: m.code }; setSess(sess); view = "home"; tmp = {}; render(true);
+        if (!db.pin) setTimeout(() => toast("অফলাইনে খোলার জন্য সেটিংসে একটি PIN ঠিক করুন"), 400);
       } catch (e) { toast(e.message); }
     },
+    "pin-open": () => {
+      const adm = getAdm(); if (!adm || !db.pin) return;
+      if (val("pin") !== db.pin) return toast("PIN ভুল");
+      sess = { role: "admin", inst: adm.inst, code: adm.code }; setSess(sess); view = "home"; tmp = {}; render(true);
+    },
+    "adm-reset": () => { setAdm(null); render(); },
     "inst-open": async () => {
       const name = val("iname"), code = val("icode"), user = val("iuser"), pass = val("ipass");
       if (!name || !code || !user || !pass) return toast("নাম, কোড, ইউজারনেম ও পাসওয়ার্ড দিন");
@@ -1244,7 +1259,7 @@
       if (!/^[a-z0-9-]{3,30}$/.test(code.trim().toLowerCase())) return toast("কোডে শুধু ইংরেজি অক্ষর, সংখ্যা ও - থাকবে");
       try {
         const m = await SMS_DB.createInstitution(code, name, user, pass);
-        db.inst = name; save();
+        db.inst = name; save(); setAdm({ inst: m.instId, code: m.code, user: user.trim() });
         sess = { role: "admin", inst: m.instId, code: m.code }; setSess(sess); view = "home"; tmp = {}; render(true);
       } catch (e) { toast(e.message); }
     },
