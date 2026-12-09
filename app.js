@@ -540,7 +540,7 @@
     let form = "";
     if (mode === "admin") {
       const open = tmp.openInst, adm = getAdm();
-      if (!open && adm && db.pin) form = `<div class="card"><h3>অ্যাডমিন প্রবেশ</h3><p class="hint">${esc(adm.code)} · ${esc(adm.user)}</p>
+      if (!open && adm && db.pin && !navigator.onLine) form = `<div class="card"><h3>অ্যাডমিন প্রবেশ (অফলাইন)</h3><p class="hint">${esc(adm.code)} · ${esc(adm.user)}</p>
         <label>PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
         <button class="btn full" data-act="pin-open">প্রবেশ করুন</button>
         <button class="btn ghost full" style="margin-top:10px" data-act="adm-reset">অন্য অ্যাকাউন্টে লগইন করুন</button></div>`;
@@ -1343,7 +1343,7 @@
       const adm = getAdm(); if (!adm || !db.pin) return;
       if (val("pin") !== db.pin) return toast("PIN ভুল");
       sess = { role: "admin", inst: adm.inst, code: adm.code }; setSess(sess); view = "home"; tmp = {}; render(true);
-      if (navigator.onLine) syncStart().then(ok => { if (ok) render(); });
+      if (navigator.onLine) SMS_DB.hasSession().then(ok => { if (ok) syncStart().then(k => { if (k) render(); }); else toast("সার্ভারে যুক্ত হতে একবার ইউজারনেম ও পাসওয়ার্ড দিয়ে অনলাইনে প্রবেশ করুন"); });
     },
     "adm-reset": () => { setAdm(null); render(); },
     "inst-open": async () => {

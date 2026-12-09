@@ -66,6 +66,7 @@
 
     // অ্যাডমিন আমন্ত্রণ কোড বানায়
     async makeInvite(instId, role, refId) {
+      if (!(await window.SMS_DB.hasSession())) throw new Error("সার্ভারের সেশন নেই। ইউজারনেম ও পাসওয়ার্ড দিয়ে অনলাইনে আবার প্রবেশ করুন");
       const r = await cli().rpc("make_invite", { p_inst: instId, p_role: role, p_ref: refId || null });
       if (r.error) fail(r.error);
       return r.data;
