@@ -1145,7 +1145,7 @@
         ${admin ? `<button class="hb bell" data-act="inbox" aria-label="বার্তা কেন্দ্র">${ic("bell", 22)}${pc ? `<i class="badge">${pc > 99 ? "৯৯+" : bn(pc)}</i>` : ""}</button>` : `<span class="rolepill">${role}</span>`}</div>`;
       hdr.hidden = false;
     } else hdr.hidden = true;
-    app.innerHTML = (sess && tmp.invite ? invCard() : "") + (sess && updState && !updState.hide ? updBanner() : "") + scr.h;
+    app.innerHTML = (sess && tmp.invite ? invCard() : "") + (updState && !updState.hide ? updBanner() : "") + scr.h;
     if (toTop) window.scrollTo(0, 0);
     wire();
     if (scr.after) scr.after();
