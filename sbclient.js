@@ -66,11 +66,9 @@
 
     // অ্যাডমিন আমন্ত্রণ কোড বানায়
     async makeInvite(instId, role, refId) {
-      const bytes = crypto.getRandomValues(new Uint8Array(8));
-      const code = Array.from(bytes, b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
-      const r = await cli().from("invites").insert({ code, institution_id: instId, role, ref_id: refId || null });
+      const r = await cli().rpc("make_invite", { p_inst: instId, p_role: role, p_ref: refId || null });
       if (r.error) fail(r.error);
-      return code;
+      return r.data;
     },
 
     // তথ্য পড়া ও লেখা (প্রতিটি রেকর্ড আলাদা সারি)
