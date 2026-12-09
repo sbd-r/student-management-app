@@ -32,7 +32,8 @@ jobs:
       - name: Prepare web files for the app
         run: |
           mkdir -p www/assets
-          cp index.html app.js style.css www/
+          cp index.html app.js sbclient.js style.css www/
+          mkdir -p www/vendor && cp node_modules/@supabase/supabase-js/dist/umd/supabase.js www/vendor/supabase.js
           cp assets/logo.png www/assets/
           sed -i "s/const APP_BUILD = 0;/const APP_BUILD = ${{ github.run_number }};/" www/app.js
 
