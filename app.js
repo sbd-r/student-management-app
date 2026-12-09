@@ -80,7 +80,105 @@
     return blank();
   }
   let db = load();
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast("সংরক্ষণ করা যায়নি, জায়গা কম থাকতে পারে"); } }
+  let syncTimer = 0, syncBusy = false, syncOn = false, syncInst = null, last = new Map();
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast("সংরক্ষণ করা যায়নি, জায়গা কম থাকতে পারে"); } syncTouch(); }
+
+  /* ---------- server sync: every record is its own row; only changed rows are sent ---------- */
+  const SYNC = "sms.sync", RK = (k, id) => k + "\u0001" + id;
+  const hashOf = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + "." + str.length; };
+  function toRows() {
+    const m = new Map(), put = (kind, id, body, cls, sid) => m.set(RK(kind, id), { kind, id: String(id), cls: cls || null, student_id: sid || null, body });
+    db.students.forEach(s => put("students", s.id, s, s.cls, s.id));
+    db.teachers.forEach(t => put("teachers", t.id, t));
+    db.staff.forEach(t => put("staff", t.id, t));
+    db.notices.forEach(n => put("notice", n.id, n, n.cls));
+    db.special.forEach(n => put("special", n.id, n, n.cls));
+    db.exams.forEach(ex => { const meta = Object.assign({}, ex); delete meta.marks; put("exam", ex.id, meta, ex.cls); Object.keys(ex.marks || {}).forEach(sid => put("exam_mark", ex.id + "|" + sid, ex.marks[sid], ex.cls, sid)); });
+    Object.keys(db.fees).forEach(sid => put("fees", sid, db.fees[sid], null, sid));
+    db.tpay.forEach(x => put("fees", "tpay|" + x.id, x));
+    Object.keys(db.attendance).forEach(k => Object.keys(db.attendance[k]).forEach(sid => put("attendance", k + "|" + sid, { v: db.attendance[k][sid] }, k.split("|")[1], sid)));
+    Object.keys(db.tatt).forEach(d => Object.keys(db.tatt[d]).forEach(tid => put("tatt", d + "|" + tid, { v: db.tatt[d][tid] })));
+    Object.keys(db.routine).forEach(c => Object.keys(db.routine[c]).forEach(d => put("routine", c + "|" + d, db.routine[c][d], c)));
+    Object.keys(db.board).forEach(k => put("board", k, db.board[k], k.split("|")[1]));
+    Object.keys(db.sent).forEach(k => put("sent", k, db.sent[k]));
+    put("settings", "main", { classes: db.classes, inst: db.inst, logo: db.logo, accent: db.accent, theme: db.theme, monthlyDefault: db.monthlyDefault, dueDayDefault: db.dueDayDefault });
+    return m;
+  }
+  function applyRows(list) {
+    const ex = {}, mk = {}, out = { students: [], teachers: [], staff: [], notices: [], special: [], fees: {}, tpay: [], attendance: {}, tatt: {}, routine: {}, board: {}, sent: {} };
+    let settings = null;
+    list.forEach(r => {
+      const b = r.body;
+      if (r.kind === "students") out.students.push(b);
+      else if (r.kind === "teachers") out.teachers.push(b);
+      else if (r.kind === "staff") out.staff.push(b);
+      else if (r.kind === "notice") out.notices.push(b);
+      else if (r.kind === "special") out.special.push(b);
+      else if (r.kind === "exam") ex[r.id] = b;
+      else if (r.kind === "exam_mark") { const i = r.id.indexOf("|"), e = r.id.slice(0, i), sid = r.id.slice(i + 1); (mk[e] = mk[e] || {})[sid] = b; }
+      else if (r.kind === "fees") { if (r.id.indexOf("tpay|") === 0) out.tpay.push(b); else out.fees[r.id] = b; }
+      else if (r.kind === "attendance") { const i = r.id.lastIndexOf("|"), k = r.id.slice(0, i), sid = r.id.slice(i + 1); (out.attendance[k] = out.attendance[k] || {})[sid] = b.v; }
+      else if (r.kind === "tatt") { const i = r.id.lastIndexOf("|"), d = r.id.slice(0, i), tid = r.id.slice(i + 1); (out.tatt[d] = out.tatt[d] || {})[tid] = b.v; }
+      else if (r.kind === "routine") { const i = r.id.lastIndexOf("|"), c = r.id.slice(0, i), d = r.id.slice(i + 1); (out.routine[c] = out.routine[c] || {})[d] = b; }
+      else if (r.kind === "board") out.board[r.id] = b;
+      else if (r.kind === "sent") out.sent[r.id] = b;
+      else if (r.kind === "settings") settings = b;
+    });
+    out.exams = Object.keys(ex).map(id => Object.assign({}, ex[id], { marks: mk[id] || {} }));
+    Object.assign(db, out);
+    if (settings) Object.assign(db, settings);
+  }
+  function loadSync() { try { const o = JSON.parse(localStorage.getItem(SYNC) || "null"); return o && o.inst ? o : null; } catch (e) { return null; } }
+  function saveSync() { try { localStorage.setItem(SYNC, JSON.stringify({ inst: syncInst, rows: [...last] })); } catch (e) {} }
+  function pendingRows() {
+    const cur = toRows(), up = [], del = [];
+    cur.forEach((row, k) => { const h = hashOf(JSON.stringify(row)); if (last.get(k) !== h) up.push({ k, row, h }); });
+    last.forEach((h, k) => { if (!cur.has(k)) del.push(k); });
+    return { up, del };
+  }
+  async function pushPending() {
+    const { up, del } = pendingRows();
+    try {
+      for (let i = 0; i < up.length; i += 300) { const part = up.slice(i, i + 300); await SMS_DB.push(syncInst, part.map(x => x.row)); part.forEach(x => last.set(x.k, x.h)); }
+      for (const k of del) { const [kind, id] = k.split("\u0001"); await SMS_DB.remove(syncInst, kind, id); last.delete(k); }
+      saveSync(); return true;
+    } catch (e) { saveSync(); return false; }
+  }
+  function syncTouch() { if (!syncOn) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1200); }
+  async function syncNow() { if (!syncOn || syncBusy || !navigator.onLine) return; syncBusy = true; try { await pushPending(); } finally { syncBusy = false; } }
+  // সার্ভার থেকে তথ্য আনে। লেখার অধিকার শুধু অ্যাডমিন ও শিক্ষকের; শিক্ষার্থী/অভিভাবক শুধু পড়ে।
+  async function syncStart() {
+    if (!sess || !sess.inst || !window.SMS_DB) return false;
+    if (!(await SMS_DB.hasSession())) return false;
+    const writer = sess.role === "admin" || sess.role === "teacher";
+    const st = loadSync(), same = !!st && st.inst === sess.inst;
+    syncInst = sess.inst;
+    last = same ? new Map(st.rows) : new Map();
+    syncOn = writer;
+    if (writer && same && !(await pushPending())) return false;
+    let list;
+    try { list = await SMS_DB.pull(sess.inst); } catch (e) { return false; }
+    if (!list.length && sess.role === "admin") { last = new Map(); const ok = await pushPending(); save(); return ok; } // নতুন প্রতিষ্ঠান: এই ফোনের তথ্যই প্রথম কপি
+    applyRows(list);
+    last = new Map(); toRows().forEach((row, k) => last.set(k, hashOf(JSON.stringify(row))));
+    saveSync(); save(); return true;
+  }
+  async function enter(m, user) {
+    if (m.role === "admin") setAdm({ inst: m.instId, code: m.code, user: String(user).trim() });
+    sess = { role: m.role, id: m.refId, inst: m.instId, code: m.code }; setSess(sess);
+    view = m.role === "teacher" ? "att" : "home"; tmp = {};
+    await syncStart();
+    render(true);
+  }
+  async function shareText(text) {
+    const P = window.Capacitor && window.Capacitor.Plugins;
+    try {
+      if (P && P.Share) return await P.Share.share({ text, title: db.inst });
+      if (navigator.share) return await navigator.share({ text, title: db.inst });
+    } catch (e) { return; }
+    try { await navigator.clipboard.writeText(text); toast("বার্তাটি কপি করা হয়েছে"); } catch (e) { toast("শেয়ার করা যায়নি"); }
+  }
+  const invCard = () => `<section class="card upd"><h3>${esc(tmp.invite.label)}</h3><p class="hint">প্রতিষ্ঠান কোড: <b>${esc(sess.code)}</b></p><div class="inv-code">${esc(tmp.invite.code)}</div><p class="hint">এই কোড একবারই ব্যবহার করা যাবে। অ্যাপে "আমন্ত্রণ কোড দিয়ে প্রথমবার যোগ দিন" বেছে প্রতিষ্ঠান কোড, ইউজারনেম, পাসওয়ার্ড ও এই কোড দিতে হবে।</p><div class="btns"><button class="btn sm" data-act="inv-share">শেয়ার করুন</button><button class="btn ghost sm" data-act="inv-close">বন্ধ</button></div></section>`;
   const getSess = () => { try { return JSON.parse(sessionStorage.getItem(SESS) || "null"); } catch (e) { return null; } };
   const ADM = "sms.adm";
   const getAdm = () => { try { return JSON.parse(localStorage.getItem(ADM) || "null"); } catch (e) { return null; } };
@@ -454,18 +552,13 @@
         <label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="ipass" type="password" autocomplete="off">
         <button class="btn full" data-act="${open ? "inst-open" : "admin-in"}">${open ? "প্রতিষ্ঠান খুলুন" : "প্রবেশ করুন"}</button>
         <button class="btn ghost full" style="margin-top:10px" data-act="inst-toggle">${open ? "আগে থেকে প্রতিষ্ঠান আছে? প্রবেশ করুন" : "নতুন প্রতিষ্ঠান খুলতে চাই"}</button></div>`;
-    } else if (mode === "teacher") {
-      form = db.teachers.length ? `<div class="card"><h3>শিক্ষক হিসেবে প্রবেশ</h3>
-        <label>আপনার নাম</label><select id="tp">${db.teachers.map(t => `<option value="${t.id}">${esc(t.name)}${t.subject ? " · " + esc(t.subject) : ""}</option>`).join("")}</select>
-        <label>কোড</label><input id="tk" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
-        <button class="btn full" data-act="teacher-in">প্রবেশ করুন</button></div>` : `<div class="card">${empty("contacts", "এখনো কোনো শিক্ষক যোগ হয়নি", "এডমিন প্যানেল থেকে শিক্ষক যোগ করা হলে এখানে নাম আসবে।")}</div>`;
-    } else if (mode === "student" || mode === "parent") {
-      form = `<div class="card"><h3>${mode === "student" ? "শিক্ষার্থী হিসেবে প্রবেশ" : "অভিভাবক হিসেবে প্রবেশ"}</h3>
-        <p class="hint">শিক্ষক আপনাকে রোল ও ৪ সংখ্যার কোড দেবেন।</p>
-        <label>ক্লাস (ঐচ্ছিক)</label><select id="vc">${classOpts("", true)}</select>
-        <label>রোল</label><input id="vr" inputmode="numeric" autocomplete="off">
-        <label>কোড</label><input id="vk" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
-        <button class="btn full" data-act="viewer-in">প্রবেশ করুন</button></div>`;
+    } else if (mode === "teacher" || mode === "student" || mode === "parent") {
+      form = `<div class="card"><h3>${mode === "teacher" ? "শিক্ষক হিসেবে প্রবেশ" : mode === "student" ? "শিক্ষার্থী হিসেবে প্রবেশ" : "অভিভাবক হিসেবে প্রবেশ"}</h3>
+        <label>প্রতিষ্ঠান কোড</label><input id="icode" autocomplete="off" autocapitalize="none">
+        <label>ইউজারনেম</label><input id="iuser" autocomplete="off" autocapitalize="none">
+        <label>পাসওয়ার্ড</label><input id="ipass" type="password" autocomplete="off">
+        ${tmp.join ? '<label>আমন্ত্রণ কোড</label><input id="iinv" autocomplete="off" autocapitalize="characters"><button class="btn full" data-act="srv-join">যোগ দিন</button>' : '<button class="btn full" data-act="srv-in">প্রবেশ করুন</button>'}
+        <button class="btn ghost full" style="margin-top:10px" data-act="srv-toggle">${tmp.join ? "আগে থেকেই অ্যাকাউন্ট আছে? প্রবেশ করুন" : "আমন্ত্রণ কোড দিয়ে প্রথমবার যোগ দিন"}</button></div>`;
     }
     return { t: "", h: `<section class="hero">${db.logo ? monoHtml(68, "hero-ic") : `<span class="hero-ic img"><img alt="শিক্ষাসেতু" src="assets/logo.png"></span>`}<h1>${esc(db.inst)}</h1><p>শিক্ষাসেতু · শিক্ষার্থী ব্যবস্থাপনা</p></section>
       <div class="roles four">
@@ -526,6 +619,7 @@
       <section class="card prof">${avatar(s, 96)}<h2>${esc(s.name)}</h2><p class="muted">${esc(s.cls)} · রোল ${bn(s.roll)}</p>
         <div class="acts">
           ${s.phone ? `<a class="rb" href="tel:${esc(s.phone)}">${ic("phone", 20)}<span>কল</span></a><a class="rb" href="${waLink(s.phone, "")}" target="_blank" rel="noopener">${ic("chat", 20)}<span>হোয়াটসঅ্যাপ</span></a>` : ""}
+          ${sess.role === "admin" ? `<button class="rb" data-act="inv-make" data-r="student" data-id="${s.id}">${ic("share", 20)}<span>শিক্ষার্থীর লগইন</span></button><button class="rb" data-act="inv-make" data-r="parent" data-id="${s.id}">${ic("share", 20)}<span>অভিভাবকের লগইন</span></button>` : ""}
           <button class="rb" data-act="edit-s" data-id="${s.id}">${ic("edit", 20)}<span>সম্পাদনা</span></button>
           <button class="rb" data-act="idcard" data-id="${s.id}">${ic("id", 20)}<span>আইডি কার্ড</span></button>
         </div></section>
@@ -724,7 +818,7 @@
       <label>${t ? "বিষয়" : "দায়িত্ব / পদবি"}</label><input id="cRole" value="${esc(t ? cur.subject : cur.role)}" placeholder="${t ? "যেমন: গণিত" : "যেমন: প্রধান শিক্ষক, অফিস সহকারী"}">
       ${t ? `<div class="row2"><div><label>মাসিক বেতন (৳)</label><input id="cSal" inputmode="numeric" value="${esc(cur.salary || "")}"></div><div><label>যোগদানের তারিখ</label><input id="cJoin" type="date" value="${esc(cur.joined || "")}"></div></div>
       <div class="row2"><div><label>রক্তের গ্রুপ</label><input id="cBlood" value="${esc(cur.blood || "")}" placeholder="যেমন: B+"></div><div><label>ঠিকানা</label><input id="cAddr" value="${esc(cur.address || "")}"></div></div>
-      ${cur.tid ? `<p class="hint">শিক্ষক আইডি: <b>${bn(cur.tid)}</b> · লগইন কোড: <b>${bn(cur.code)}</b> (এটি শিক্ষককে জানিয়ে দিন)</p>` : ""}` : ""}
+      ${cur.tid ? `<p class="hint">শিক্ষক আইডি: <b>${bn(cur.tid)}</b></p><button class="btn ghost full" data-act="inv-make" data-r="teacher" data-id="${cur.id}">${ic("share", 18)} শিক্ষকের লগইন আমন্ত্রণ</button>` : ""}` : ""}
       <div class="btns"><button class="btn" data-act="c-save">সংরক্ষণ</button><button class="btn ghost" data-act="c-cancel">বাতিল</button>${cf.id ? '<button class="btn danger" data-act="c-del">মুছুন</button>' : ""}</div></section>`; })() : "";
     const block = (k, title, ico) => `<section class="card nopad"><div class="card-h pad"><h3>${ic(ico, 18)} ${title}</h3>${admin ? `<button class="btn sm" data-act="c-add" data-k="${k}">${ic("plus", 16)} যোগ</button>` : ""}</div>${db[k].length ? db[k].map(c => contactRow(c, k, admin)).join("") : `<p class="hint pad">এখনো কেউ যোগ করা হয়নি।</p>`}</section>`;
     return { t: "শিক্ষক ও দায়িত্বপ্রাপ্ত", back: true, h: form + block("staff", "দায়িত্বপ্রাপ্ত ব্যক্তি", "shield") + block("teachers", "শিক্ষক", "users") };
@@ -1051,7 +1145,7 @@
         ${admin ? `<button class="hb bell" data-act="inbox" aria-label="বার্তা কেন্দ্র">${ic("bell", 22)}${pc ? `<i class="badge">${pc > 99 ? "৯৯+" : bn(pc)}</i>` : ""}</button>` : `<span class="rolepill">${role}</span>`}</div>`;
       hdr.hidden = false;
     } else hdr.hidden = true;
-    app.innerHTML = (sess && updState && !updState.hide ? updBanner() : "") + scr.h;
+    app.innerHTML = (sess && tmp.invite ? invCard() : "") + (sess && updState && !updState.hide ? updBanner() : "") + scr.h;
     if (toTop) window.scrollTo(0, 0);
     wire();
     if (scr.after) scr.after();
@@ -1241,8 +1335,7 @@
       try {
         const m = await SMS_DB.login(code, user, pass);
         if (m.role !== "admin") { await SMS_DB.logout(); return toast("এই অ্যাকাউন্ট অ্যাডমিন নয়"); }
-        setAdm({ inst: m.instId, code: m.code, user: val("iuser") });
-        sess = { role: "admin", inst: m.instId, code: m.code }; setSess(sess); view = "home"; tmp = {}; render(true);
+        await enter(m, val("iuser"));
         if (!db.pin) setTimeout(() => toast("অফলাইনে খোলার জন্য সেটিংসে একটি PIN ঠিক করুন"), 400);
       } catch (e) { toast(e.message); }
     },
@@ -1250,6 +1343,7 @@
       const adm = getAdm(); if (!adm || !db.pin) return;
       if (val("pin") !== db.pin) return toast("PIN ভুল");
       sess = { role: "admin", inst: adm.inst, code: adm.code }; setSess(sess); view = "home"; tmp = {}; render(true);
+      if (navigator.onLine) syncStart().then(ok => { if (ok) render(); });
     },
     "adm-reset": () => { setAdm(null); render(); },
     "inst-open": async () => {
@@ -1259,26 +1353,29 @@
       if (!/^[a-z0-9-]{3,30}$/.test(code.trim().toLowerCase())) return toast("কোডে শুধু ইংরেজি অক্ষর, সংখ্যা ও - থাকবে");
       try {
         const m = await SMS_DB.createInstitution(code, name, user, pass);
-        db.inst = name; save(); setAdm({ inst: m.instId, code: m.code, user: user.trim() });
-        sess = { role: "admin", inst: m.instId, code: m.code }; setSess(sess); view = "home"; tmp = {}; render(true);
+        db.inst = name; save();
+        await enter(m, user);
       } catch (e) { toast(e.message); }
     },
-    "viewer-in": () => {
-      const cls = $("vc") && $("vc").value, roll = normRoll(val("vr")), code = val("vk");
-      if (!roll) return toast("রোল নম্বর দিন");
-      const cands = db.students.filter(x => normRoll(x.roll) === roll && (!cls || x.cls === cls));
-      if (!cands.length) return toast("এই রোলের কোনো শিক্ষার্থী পাওয়া যায়নি। ক্লাসটি ঠিক আছে কিনা দেখুন");
-      const s = cands.find(x => String(x.code) === code);
-      if (!s) return toast(cands.length > 1 ? "ক্লাস বাছুন, একই রোল একাধিক ক্লাসে আছে" : "কোড ভুল। শিক্ষকের দেওয়া ৪ সংখ্যার কোড দিন");
-      sess = { role: tmp.login, id: s.id }; setSess(sess); view = "home"; tmp = {}; render(true);
+    "srv-in": async () => {
+      const code = val("icode"), user = val("iuser"), pass = val("ipass");
+      if (!code || !user || !pass) return toast("প্রতিষ্ঠান কোড, ইউজারনেম ও পাসওয়ার্ড দিন");
+      try { const m = await SMS_DB.login(code, user, pass); await enter(m, user); } catch (e) { toast(e.message); }
     },
-    "teacher-in": () => {
-      const id = $("tp") && $("tp").value, t = db.teachers.find(x => x.id === id), code = val("tk");
-      if (!t) return toast("শিক্ষক বাছুন");
-      if (String(t.code) !== code) return toast("কোড ভুল। এডমিনের দেওয়া ৪ সংখ্যার কোড দিন");
-      sess = { role: "teacher", id: t.id }; setSess(sess); view = "att"; tmp = {}; render(true);
+    "srv-join": async () => {
+      const code = val("icode"), user = val("iuser"), pass = val("ipass"), inv = val("iinv");
+      if (!code || !user || !pass || !inv) return toast("সব ঘর পূরণ করুন, আমন্ত্রণ কোডসহ");
+      if (pass.length < 6) return toast("পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে");
+      try { const m = await SMS_DB.join(code, user, pass, inv.trim().toUpperCase()); tmp.join = false; await enter(m, user); } catch (e) { toast(e.message); }
     },
-    logout: () => { stopScan(); SMS_DB && SMS_DB.logout(); sess = null; setSess(null); stack = []; tmp = {}; view = "home"; render(true); },
+    "srv-toggle": () => { tmp.join = !tmp.join; render(); },
+    "inv-make": async el => {
+      const r = el.dataset.r, who = r === "teacher" ? "শিক্ষক" : r === "parent" ? "অভিভাবক" : "শিক্ষার্থী";
+      try { const code = await SMS_DB.makeInvite(sess.inst, r, el.dataset.id); tmp.invite = { code, label: who + "-এর লগইন আমন্ত্রণ" }; render(true); } catch (e) { toast(e.message); }
+    },
+    "inv-share": () => shareText(`${db.inst}\nপ্রতিষ্ঠান কোড: ${sess.code}\nআমন্ত্রণ কোড: ${tmp.invite.code}\n\nশিক্ষাসেতু অ্যাপে "আমন্ত্রণ কোড দিয়ে প্রথমবার যোগ দিন" বেছে প্রতিষ্ঠান কোড, ইউজারনেম, পাসওয়ার্ড ও আমন্ত্রণ কোড দিন।`),
+    "inv-close": () => { tmp.invite = null; render(); },
+    logout: () => { stopScan(); syncOn = false; clearTimeout(syncTimer); SMS_DB && SMS_DB.logout(); sess = null; setSess(null); stack = []; tmp = {}; view = "home"; render(true); },
     tab: el => switchTab(el.dataset.v),
     back: () => closeSub(),
     "q-add": () => { if (!sess || sess.role !== "admin") return; const c = tmp.cls; tmp = { cls: c }; openSub({ n: "form" }); },
@@ -1483,4 +1580,6 @@
   applyTheme();
   render(true);
   setTimeout(checkUpdate, 1500);
+  setInterval(syncNow, 30000);
+  window.addEventListener("online", syncNow);
 })();

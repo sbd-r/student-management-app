@@ -90,6 +90,7 @@
       if (r.error) fail(r.error);
     },
 
+    async hasSession() { if (!available()) return false; const r = await cli().auth.getSession(); return !!(r.data && r.data.session); },
     async logout() { if (available()) await cli().auth.signOut(); }
   };
 })();
