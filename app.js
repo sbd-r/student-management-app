@@ -538,7 +538,16 @@
     const mode = tmp.login || "";
     const first = !db.pin;
     let form = "";
-    if (mode === "admin") {
+    if (mode === "admin" && tmp.rec) {
+      form = `<div class="card"><h3>পাসওয়ার্ড পুনরুদ্ধার</h3>
+        <label>অ্যাডমিন ইমেইল</label><input id="rEmail" type="email" autocomplete="email" autocapitalize="none" value="${esc(tmp.recEmail || "")}">
+        ${tmp.recSent ? `<p class="hint">ইমেইলে পাঠানো ৬ সংখ্যার কোড নিচে দিন।</p>
+        <label>কোড</label><input id="rCode" inputmode="numeric" maxlength="8" autocomplete="one-time-code">
+        <label>নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="rPass" type="password" autocomplete="new-password">
+        <button class="btn full" data-act="rec-reset">পাসওয়ার্ড বদলান</button>
+        <button class="btn ghost full" style="margin-top:10px" data-act="rec-send">কোড আবার পাঠান</button>` : `<button class="btn full" data-act="rec-send">কোড পাঠান</button>`}
+        <button class="btn ghost full" style="margin-top:10px" data-act="rec-back">ফিরে যান</button></div>`;
+    } else if (mode === "admin") {
       const open = tmp.openInst, adm = getAdm();
       if (!open && adm && db.pin && !navigator.onLine) form = `<div class="card"><h3>অ্যাডমিন প্রবেশ (অফলাইন)</h3><p class="hint">${esc(adm.code)} · ${esc(adm.user)}</p>
         <label>PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off">
@@ -548,9 +557,10 @@
       else form = `<div class="card"><h3>${open ? "নতুন প্রতিষ্ঠান খুলুন" : "অ্যাডমিন প্রবেশ"}</h3>
         ${open ? '<label>প্রতিষ্ঠানের নাম</label><input id="iname" autocomplete="off">' : ""}
         <label>প্রতিষ্ঠান কোড</label><input id="icode" autocomplete="off" autocapitalize="none" placeholder="যেমন: sms-school">
-        <label>ইউজারনেম</label><input id="iuser" autocomplete="off" autocapitalize="none">
+        <label>অ্যাডমিন ইমেইল</label><input id="iemail" type="email" autocomplete="email" autocapitalize="none">
         <label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)</label><input id="ipass" type="password" autocomplete="off">
         <button class="btn full" data-act="${open ? "inst-open" : "admin-in"}">${open ? "প্রতিষ্ঠান খুলুন" : "প্রবেশ করুন"}</button>
+        ${open ? "" : '<button class="btn ghost full" style="margin-top:10px" data-act="adm-forgot">পাসওয়ার্ড ভুলে গেছি</button>'}
         <button class="btn ghost full" style="margin-top:10px" data-act="inst-toggle">${open ? "আগে থেকে প্রতিষ্ঠান আছে? প্রবেশ করুন" : "নতুন প্রতিষ্ঠান খুলতে চাই"}</button></div>`;
     } else if (mode === "teacher" || mode === "student" || mode === "parent") {
       form = `<div class="card"><h3>${mode === "teacher" ? "শিক্ষক হিসেবে প্রবেশ" : mode === "student" ? "শিক্ষার্থী হিসেবে প্রবেশ" : "অভিভাবক হিসেবে প্রবেশ"}</h3>
@@ -1330,12 +1340,12 @@
     role: el => { tmp.login = el.dataset.v; render(); },
     "inst-toggle": () => { tmp.openInst = !tmp.openInst; render(); },
     "admin-in": async () => {
-      const code = val("icode"), user = val("iuser"), pass = val("ipass");
-      if (!code || !user || !pass) return toast("প্রতিষ্ঠান কোড, ইউজারনেম ও পাসওয়ার্ড দিন");
+      const code = val("icode"), email = val("iemail"), pass = val("ipass");
+      if (!code || !email || !pass) return toast("প্রতিষ্ঠান কোড, ইমেইল ও পাসওয়ার্ড দিন");
       try {
-        const m = await SMS_DB.login(code, user, pass);
+        const m = await SMS_DB.loginAdmin(code, email, pass);
         if (m.role !== "admin") { await SMS_DB.logout(); return toast("এই অ্যাকাউন্ট অ্যাডমিন নয়"); }
-        await enter(m, val("iuser"));
+        await enter(m, email.trim());
         if (!db.pin) setTimeout(() => toast("অফলাইনে খোলার জন্য সেটিংসে একটি PIN ঠিক করুন"), 400);
       } catch (e) { toast(e.message); }
     },
@@ -1346,15 +1356,33 @@
       if (navigator.onLine) SMS_DB.hasSession().then(ok => { if (ok) syncStart().then(k => { if (k) render(); }); else toast("সার্ভারে যুক্ত হতে একবার ইউজারনেম ও পাসওয়ার্ড দিয়ে অনলাইনে প্রবেশ করুন"); });
     },
     "adm-reset": () => { setAdm(null); render(); },
+    "adm-forgot": () => { tmp.rec = true; tmp.recSent = false; tmp.recEmail = val("iemail"); render(); },
+    "rec-back": () => { tmp.rec = false; tmp.recSent = false; render(); },
+    "rec-send": async () => {
+      const email = val("rEmail").trim();
+      if (!email) return toast("ইমেইল দিন");
+      try { await SMS_DB.sendRecovery(email); tmp.recEmail = email; tmp.recSent = true; render(); toast("কোড পাঠানো হয়েছে, ইমেইল দেখুন"); }
+      catch (e) { toast(e.message); }
+    },
+    "rec-reset": async () => {
+      const email = val("rEmail").trim(), code = val("rCode").trim(), pass = val("rPass");
+      if (!code || !pass) return toast("কোড ও নতুন পাসওয়ার্ড দিন");
+      if (pass.length < 6) return toast("পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে");
+      try {
+        await SMS_DB.resetWithCode(email, code, pass);
+        tmp.rec = false; tmp.recSent = false; tmp.recEmail = email; render();
+        toast("পাসওয়ার্ড বদলানো হয়েছে, এখন প্রবেশ করুন");
+      } catch (e) { toast(e.message); }
+    },
     "inst-open": async () => {
-      const name = val("iname"), code = val("icode"), user = val("iuser"), pass = val("ipass");
-      if (!name || !code || !user || !pass) return toast("নাম, কোড, ইউজারনেম ও পাসওয়ার্ড দিন");
+      const name = val("iname"), code = val("icode"), email = val("iemail"), pass = val("ipass");
+      if (!name || !code || !email || !pass) return toast("নাম, কোড, ইমেইল ও পাসওয়ার্ড দিন");
       if (pass.length < 6) return toast("পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে");
       if (!/^[a-z0-9-]{3,30}$/.test(code.trim().toLowerCase())) return toast("কোডে শুধু ইংরেজি অক্ষর, সংখ্যা ও - থাকবে");
       try {
-        const m = await SMS_DB.createInstitution(code, name, user, pass);
+        const m = await SMS_DB.createAdminInstitution(code, name, email, pass);
         db.inst = name; save();
-        await enter(m, user);
+        await enter(m, email.trim());
       } catch (e) { toast(e.message); }
     },
     "srv-in": async () => {

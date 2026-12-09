@@ -89,6 +89,32 @@
       if (r.error) fail(r.error);
     },
 
+    // অ্যাডমিন: ইমেইল + পাসওয়ার্ড, আর রিকভারি কোড সেই ইমেইলেই যায়
+    async loginAdmin(code, email, pass) {
+      const r = await cli().auth.signInWithPassword({ email: String(email).trim(), password: pass });
+      if (r.error) fail(r.error);
+      return membership(code);
+    },
+    async createAdminInstitution(code, name, email, pass) {
+      const e = String(email).trim();
+      const su = await cli().auth.signUp({ email: e, password: pass });
+      if (su.error && !/already/i.test(su.error.message)) fail(su.error);
+      if (!(su.data && su.data.session)) { const r = await cli().auth.signInWithPassword({ email: e, password: pass }); if (r.error) fail(r.error); }
+      const x = await cli().rpc("create_institution", { p_code: code, p_name: name });
+      if (x.error) fail(x.error);
+      return membership(code);
+    },
+    async sendRecovery(email) {
+      const r = await cli().auth.signInWithOtp({ email: String(email).trim(), options: { shouldCreateUser: false } });
+      if (r.error) fail(r.error);
+    },
+    async resetWithCode(email, token, pass) {
+      const v = await cli().auth.verifyOtp({ email: String(email).trim(), token: String(token).trim(), type: "email" });
+      if (v.error) fail(v.error);
+      const u = await cli().auth.updateUser({ password: pass });
+      if (u.error) fail(u.error);
+      await cli().auth.signOut();
+    },
     async hasSession() { if (!available()) return false; const r = await cli().auth.getSession(); return !!(r.data && r.data.session); },
     async logout() { if (available()) await cli().auth.signOut(); }
   };
